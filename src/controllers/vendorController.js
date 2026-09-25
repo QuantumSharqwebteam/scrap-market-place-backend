@@ -2,88 +2,142 @@ import Vendor from '../models/Vendor.js';
 
 const ALLOWED_STATUSES = ['active', 'pending', 'inactive'];
 const ALLOWED_COMPLIANCE_STATUSES = ['compliant', 'pending', 'expired'];
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
- * @desc    Create a new vendor record (scoped to logged-in Operator)
+ * @desc    Register a new vendor record (scoped to logged-in Operator)
  * @route   POST /api/vendors
  * @access  Private (Operator only)
  */
 export const createVendor = async (req, res, next) => {
   try {
     const {
+      // General Information
+      companyName,
       vendorName,
-      status = 'active',
+      licenseNumber,
+      hqLocation,
       location,
-      lastAudit,
-      complianceStatus,
-      complianceLabel,
+
+      // Operational Capability
+      materialType,
       primaryMaterial,
+      monthlyCapacity,
       volumeTons,
+
+      // Compliance Verification
+      complianceCertifications = [],
+      complianceStatus = 'compliant',
+      complianceLabel,
+      certificationPdfUrl = '',
+      hasCertificationDocument = false,
+      lastAudit,
+
+      // Point of Contact
+      leadManagerName,
+      secureEmail,
+
+      // General Status
+      status = 'active',
     } = req.body;
 
-    // Validate required fields
-    if (
-      !vendorName?.trim() ||
-      !location?.trim() ||
-      !lastAudit ||
-      !complianceStatus?.trim() ||
-      !complianceLabel?.trim() ||
-      !primaryMaterial?.trim() ||
-      volumeTons === undefined ||
-      volumeTons === null
-    ) {
-      return res.status(400).json({
-        message:
-          'All fields are required: vendorName, status, location, lastAudit, complianceStatus, complianceLabel, primaryMaterial, volumeTons',
-      });
+    const resolvedCompanyName = (companyName || vendorName || '').trim();
+    const resolvedLicenseNumber = (licenseNumber || '').trim();
+    const resolvedHqLocation = (hqLocation || location || '').trim();
+    const resolvedMaterialType = (materialType || primaryMaterial || '').trim();
+    const rawCapacity = monthlyCapacity !== undefined ? monthlyCapacity : volumeTons;
+    const resolvedLeadManager = (leadManagerName || '').trim();
+    const resolvedSecureEmail = (secureEmail || '').trim().toLowerCase();
+
+    // Validate Required Section 1: General Information
+    if (!resolvedCompanyName) {
+      return res.status(400).json({ message: 'Company name is required' });
+    }
+    if (!resolvedLicenseNumber) {
+      return res.status(400).json({ message: 'Industrial license number is required' });
+    }
+    if (!resolvedHqLocation) {
+      return res.status(400).json({ message: 'Headquarters location is required' });
     }
 
-    const cleanStatus = status.toLowerCase().trim();
+    // Validate Required Section 2: Operational Capability
+    if (!resolvedMaterialType) {
+      return res.status(400).json({ message: 'Material type specification is required' });
+    }
+    if (rawCapacity === undefined || rawCapacity === null || rawCapacity === '') {
+      return res.status(400).json({ message: 'Monthly extraction capacity is required' });
+    }
+    const numCapacity = Number(rawCapacity);
+    if (isNaN(numCapacity) || numCapacity <= 0) {
+      return res.status(400).json({ message: 'Monthly capacity must be a positive number greater than 0' });
+    }
+
+    // Validate Required Section 4: Point of Contact
+    if (!resolvedLeadManager) {
+      return res.status(400).json({ message: 'Lead manager name is required' });
+    }
+    if (!resolvedSecureEmail) {
+      return res.status(400).json({ message: 'Secure email address is required' });
+    }
+    if (!EMAIL_REGEX.test(resolvedSecureEmail)) {
+      return res.status(400).json({ message: 'Please provide a valid secure email address' });
+    }
+
+    // Validate Enums
+    const cleanStatus = (status || 'active').toLowerCase().trim();
     if (!ALLOWED_STATUSES.includes(cleanStatus)) {
       return res.status(400).json({
         message: `Invalid status '${status}'. Allowed values are: ${ALLOWED_STATUSES.join(', ')}`,
       });
     }
 
-    const cleanComplianceStatus = complianceStatus.toLowerCase().trim();
+    const cleanComplianceStatus = (complianceStatus || 'compliant').toLowerCase().trim();
     if (!ALLOWED_COMPLIANCE_STATUSES.includes(cleanComplianceStatus)) {
       return res.status(400).json({
         message: `Invalid complianceStatus '${complianceStatus}'. Allowed values are: ${ALLOWED_COMPLIANCE_STATUSES.join(', ')}`,
       });
     }
 
-    const numVolume = Number(volumeTons);
-    if (isNaN(numVolume) || numVolume < 0) {
-      return res.status(400).json({
-        message: 'volumeTons must be a valid non-negative number',
-      });
-    }
+    // Format certifications array
+    const certsArray = Array.isArray(complianceCertifications)
+      ? complianceCertifications
+      : typeof complianceCertifications === 'string' && complianceCertifications.trim()
+      ? complianceCertifications.split(',').map((c) => c.trim())
+      : [];
 
-    const parsedAuditDate = new Date(lastAudit);
-    if (isNaN(parsedAuditDate.getTime())) {
-      return res.status(400).json({
-        message: 'lastAudit must be a valid date',
-      });
-    }
+    const resolvedComplianceLabel =
+      complianceLabel?.trim() || (certsArray.length > 0 ? certsArray.join(', ') : 'ISO 14001');
+
+    const parsedAuditDate = lastAudit ? new Date(lastAudit) : new Date();
 
     // Always set addedBy from authenticated req.user._id (never trust client payload)
     const operatorId = req.user._id || req.user.id;
 
     const vendor = await Vendor.create({
-      vendorName: vendorName.trim(),
-      status: cleanStatus,
-      location: location.trim(),
-      lastAudit: parsedAuditDate,
+      companyName: resolvedCompanyName,
+      vendorName: resolvedCompanyName,
+      licenseNumber: resolvedLicenseNumber,
+      hqLocation: resolvedHqLocation,
+      location: resolvedHqLocation,
+      materialType: resolvedMaterialType,
+      primaryMaterial: resolvedMaterialType,
+      monthlyCapacity: numCapacity,
+      volumeTons: numCapacity,
+      complianceCertifications: certsArray,
       complianceStatus: cleanComplianceStatus,
-      complianceLabel: complianceLabel.trim(),
-      primaryMaterial: primaryMaterial.trim(),
-      volumeTons: numVolume,
+      complianceLabel: resolvedComplianceLabel,
+      certificationPdfUrl: certificationPdfUrl?.trim() || '',
+      hasCertificationDocument: Boolean(certificationPdfUrl?.trim() || hasCertificationDocument),
+      lastAudit: parsedAuditDate,
+      leadManagerName: resolvedLeadManager,
+      secureEmail: resolvedSecureEmail,
+      status: cleanStatus,
       addedBy: operatorId,
     });
 
     return res.status(201).json({
       success: true,
-      message: 'Vendor created successfully',
+      message: 'Vendor registered successfully',
       data: vendor,
     });
   } catch (error) {
@@ -117,13 +171,18 @@ export const getVendors = async (req, res, next) => {
       }
     }
 
-    // Optional search term (vendorName, location, primaryMaterial)
+    // Optional search term across companyName, location, materialType, and manager
     if (req.query.search) {
       const searchRegex = new RegExp(req.query.search.trim(), 'i');
       query.$or = [
+        { companyName: searchRegex },
         { vendorName: searchRegex },
+        { licenseNumber: searchRegex },
+        { hqLocation: searchRegex },
         { location: searchRegex },
+        { materialType: searchRegex },
         { primaryMaterial: searchRegex },
+        { leadManagerName: searchRegex },
         { complianceLabel: searchRegex },
       ];
     }
@@ -222,7 +281,6 @@ export const bulkDeleteVendors = async (req, res, next) => {
 
     const operatorId = req.user._id || req.user.id;
 
-    // Only delete vendors where _id is in ids AND addedBy belongs to the current operator
     const result = await Vendor.deleteMany({
       _id: { $in: ids },
       addedBy: operatorId,
@@ -239,7 +297,7 @@ export const bulkDeleteVendors = async (req, res, next) => {
 };
 
 /**
- * @desc    Update a vendor record (scoped to owner Operator)
+ * @desc    Update a vendor record / attach PDF URL later
  * @route   PUT /api/vendors/:id
  * @access  Private (Operator only)
  */
@@ -263,44 +321,8 @@ export const updateVendor = async (req, res, next) => {
     const updates = { ...req.body };
     delete updates.addedBy; // Prevent altering ownership
 
-    if (updates.status) {
-      const cleanStatus = updates.status.toLowerCase().trim();
-      if (!ALLOWED_STATUSES.includes(cleanStatus)) {
-        return res.status(400).json({
-          message: `Invalid status '${updates.status}'. Allowed values are: ${ALLOWED_STATUSES.join(', ')}`,
-        });
-      }
-      updates.status = cleanStatus;
-    }
-
-    if (updates.complianceStatus) {
-      const cleanCompliance = updates.complianceStatus.toLowerCase().trim();
-      if (!ALLOWED_COMPLIANCE_STATUSES.includes(cleanCompliance)) {
-        return res.status(400).json({
-          message: `Invalid complianceStatus '${updates.complianceStatus}'. Allowed values are: ${ALLOWED_COMPLIANCE_STATUSES.join(', ')}`,
-        });
-      }
-      updates.complianceStatus = cleanCompliance;
-    }
-
-    if (updates.volumeTons !== undefined) {
-      const num = Number(updates.volumeTons);
-      if (isNaN(num) || num < 0) {
-        return res.status(400).json({
-          message: 'volumeTons must be a valid non-negative number',
-        });
-      }
-      updates.volumeTons = num;
-    }
-
-    if (updates.lastAudit) {
-      const d = new Date(updates.lastAudit);
-      if (isNaN(d.getTime())) {
-        return res.status(400).json({
-          message: 'lastAudit must be a valid date',
-        });
-      }
-      updates.lastAudit = d;
+    if (updates.certificationPdfUrl) {
+      updates.hasCertificationDocument = Boolean(updates.certificationPdfUrl.trim());
     }
 
     const updatedVendor = await Vendor.findByIdAndUpdate(

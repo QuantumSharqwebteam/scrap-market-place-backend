@@ -3,18 +3,36 @@ import dotenv from 'dotenv';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
+import http from 'http';
 import productRoutes from './routes/productRoutes.js';
 import authRoutes from './routes/authRoutes.js';
 import vendorRoutes from './routes/vendorRoutes.js';
+import uploadRoutes from './routes/uploadRoutes.js';
+import conversationRoutes from './routes/conversationRoutes.js';
+import bidRoutes from './routes/bidRoutes.js';
+import { initSocket } from './socket.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 // Load environment variables
 dotenv.config();
 
+// Ensure critical JWT_SECRET is configured
+if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
+  console.error('\n❌ FATAL: JWT_SECRET environment variable is not defined in .env');
+  console.error('The server cannot start securely without a configured JWT signing secret.\n');
+  if (process.env.NODE_ENV !== 'test') {
+    process.exit(1);
+  }
+}
+
 // Connect to MongoDB
 connectDB();
 
 const app = express();
+const httpServer = http.createServer(app);
+
+// Initialize Socket.io
+initSocket(httpServer);
 
 // Middleware
 app.use(cors({
@@ -36,14 +54,20 @@ app.get('/api/health', (req, res) => {
 // Resource Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/vendors', vendorRoutes);
+app.use('/api/uploads', uploadRoutes);
+app.use('/api/conversations', conversationRoutes);
+app.use('/api/bids', bidRoutes);
 app.use('/api/products', productRoutes);
 
 // Error handling middleware
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on http://localhost:${PORT}`);
-});
+if (process.env.NODE_ENV !== 'test') {
+  httpServer.listen(PORT, () => {
+    console.log(`Server & Socket.io running in ${process.env.NODE_ENV || 'development'} mode on http://localhost:${PORT}`);
+  });
+}
 
+export { httpServer, app };
 export default app;

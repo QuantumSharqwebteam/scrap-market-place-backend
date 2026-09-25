@@ -2,14 +2,102 @@ import mongoose from 'mongoose';
 
 const vendorSchema = new mongoose.Schema(
   {
-    vendorName: {
+    // Section 1: General Information
+    companyName: {
       type: String,
-      required: [true, 'Vendor name is required'],
+      required: [true, 'Company name is required'],
       trim: true,
     },
+    vendorName: {
+      type: String,
+      trim: true,
+    },
+    licenseNumber: {
+      type: String,
+      required: [true, 'Industrial license number is required'],
+      trim: true,
+    },
+    hqLocation: {
+      type: String,
+      required: [true, 'Headquarters location is required'],
+      trim: true,
+    },
+    location: {
+      type: String,
+      trim: true,
+    },
+
+    // Section 2: Operational Capability
+    materialType: {
+      type: String,
+      required: [true, 'Material type is required'],
+      trim: true,
+    },
+    primaryMaterial: {
+      type: String,
+      trim: true,
+    },
+    monthlyCapacity: {
+      type: Number,
+      required: [true, 'Monthly extraction capacity is required'],
+      min: [0, 'Monthly capacity must be a positive number'],
+    },
+    volumeTons: {
+      type: Number,
+      min: [0, 'Volume must be a positive number'],
+    },
+
+    // Section 3: Compliance Verification
+    complianceCertifications: {
+      type: [String],
+      default: [],
+    },
+    complianceStatus: {
+      type: String,
+      enum: {
+        values: ['compliant', 'pending', 'expired'],
+        message: 'Compliance status must be compliant, pending, or expired',
+      },
+      lowercase: true,
+      trim: true,
+      default: 'compliant',
+    },
+    complianceLabel: {
+      type: String,
+      trim: true,
+      default: 'ISO 14001',
+    },
+    certificationPdfUrl: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    hasCertificationDocument: {
+      type: Boolean,
+      default: false,
+    },
+    lastAudit: {
+      type: Date,
+      default: Date.now,
+    },
+
+    // Section 4: Point of Contact
+    leadManagerName: {
+      type: String,
+      required: [true, 'Lead manager name is required'],
+      trim: true,
+    },
+    secureEmail: {
+      type: String,
+      required: [true, 'Secure email is required'],
+      trim: true,
+      lowercase: true,
+      match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please provide a valid email address'],
+    },
+
+    // Status & Operator Multi-Tenant Scoping
     status: {
       type: String,
-      required: [true, 'Status is required'],
       enum: {
         values: ['active', 'pending', 'inactive'],
         message: 'Status must be active, pending, or inactive',
@@ -17,40 +105,6 @@ const vendorSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
       default: 'active',
-    },
-    location: {
-      type: String,
-      required: [true, 'Location is required'],
-      trim: true,
-    },
-    lastAudit: {
-      type: Date,
-      required: [true, 'Last audit date is required'],
-    },
-    complianceStatus: {
-      type: String,
-      required: [true, 'Compliance status is required'],
-      enum: {
-        values: ['compliant', 'pending', 'expired'],
-        message: 'Compliance status must be compliant, pending, or expired',
-      },
-      lowercase: true,
-      trim: true,
-    },
-    complianceLabel: {
-      type: String,
-      required: [true, 'Compliance label is required'],
-      trim: true,
-    },
-    primaryMaterial: {
-      type: String,
-      required: [true, 'Primary material is required'],
-      trim: true,
-    },
-    volumeTons: {
-      type: Number,
-      required: [true, 'Volume in tons is required'],
-      min: [0, 'Volume must be a non-negative number'],
     },
     addedBy: {
       type: mongoose.Schema.Types.ObjectId,
@@ -61,8 +115,53 @@ const vendorSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true },
   }
 );
+
+// Pre-save synchronization hook for field compatibility
+vendorSchema.pre('save', function (next) {
+  // Sync companyName and vendorName
+  if (this.companyName && !this.vendorName) {
+    this.vendorName = this.companyName;
+  } else if (this.vendorName && !this.companyName) {
+    this.companyName = this.vendorName;
+  }
+
+  // Sync hqLocation and location
+  if (this.hqLocation && !this.location) {
+    this.location = this.hqLocation;
+  } else if (this.location && !this.hqLocation) {
+    this.hqLocation = this.location;
+  }
+
+  // Sync materialType and primaryMaterial
+  if (this.materialType && !this.primaryMaterial) {
+    this.primaryMaterial = this.materialType;
+  } else if (this.primaryMaterial && !this.materialType) {
+    this.materialType = this.primaryMaterial;
+  }
+
+  // Sync monthlyCapacity and volumeTons
+  if (this.monthlyCapacity !== undefined && this.volumeTons === undefined) {
+    this.volumeTons = this.monthlyCapacity;
+  } else if (this.volumeTons !== undefined && this.monthlyCapacity === undefined) {
+    this.monthlyCapacity = this.volumeTons;
+  }
+
+  // Sync complianceLabel from certifications array if present
+  if (this.complianceCertifications && this.complianceCertifications.length > 0 && !this.complianceLabel) {
+    this.complianceLabel = this.complianceCertifications.join(', ');
+  }
+
+  // Flag document status if URL is provided
+  if (this.certificationPdfUrl && this.certificationPdfUrl.trim()) {
+    this.hasCertificationDocument = true;
+  }
+
+  next();
+});
 
 const Vendor = mongoose.model('Vendor', vendorSchema);
 

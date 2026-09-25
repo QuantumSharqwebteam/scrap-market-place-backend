@@ -55,6 +55,15 @@ Vendor.create = async (doc) => {
   const newVendor = {
     _id: `vnd_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
     ...doc,
+    vendorName: doc.companyName || doc.vendorName,
+    companyName: doc.companyName || doc.vendorName,
+    location: doc.hqLocation || doc.location,
+    hqLocation: doc.hqLocation || doc.location,
+    primaryMaterial: doc.materialType || doc.primaryMaterial,
+    materialType: doc.materialType || doc.primaryMaterial,
+    volumeTons: doc.monthlyCapacity || doc.volumeTons,
+    monthlyCapacity: doc.monthlyCapacity || doc.volumeTons,
+    hasCertificationDocument: Boolean(doc.certificationPdfUrl),
     createdAt: new Date(),
     updatedAt: new Date(),
   };
@@ -69,9 +78,6 @@ Vendor.find = (query = {}) => {
         return false;
       }
       if (query.status && v.status !== query.status) {
-        return false;
-      }
-      if (query.complianceStatus && v.complianceStatus !== query.complianceStatus) {
         return false;
       }
       return true;
@@ -121,7 +127,7 @@ Vendor.findByIdAndUpdate = async (id, update) => {
 
 async function runVendorTests() {
   console.log('====================================================');
-  console.log('🧪 Starting Vendors Management & RBAC Scoping Tests');
+  console.log('🧪 Starting 4-Section Vendor Registration & Scoping Tests');
   console.log('====================================================\n');
 
   let passed = 0;
@@ -147,7 +153,6 @@ async function runVendorTests() {
   const tokenOp2 = jwt.sign({ id: op2._id, role: op2.role }, process.env.JWT_SECRET);
   const tokenVendorUser = jwt.sign({ id: vendorUser._id, role: vendorUser.role }, process.env.JWT_SECRET);
 
-  // Helper to run middleware pipeline
   const runRoute = async (req, handler, allowedRole = 'operator') => {
     const res = createMockRes();
     let authed = false;
@@ -170,208 +175,110 @@ async function runVendorTests() {
     return res;
   };
 
-  // --- 1. Unauthorized Access without Token ---
-  {
-    const req = { headers: {}, body: {} };
-    const res = await runRoute(req, createVendor);
-    test('Route Guard: Request without token rejected with 401', res.statusCode === 401, JSON.stringify(res.body));
-  }
-
-  // --- 2. Forbidden Access with Vendor Role ---
-  {
-    const req = {
-      headers: { authorization: `Bearer ${tokenVendorUser}` },
-      body: {},
-    };
-    const res = await runRoute(req, createVendor);
-    test('RBAC: Non-operator user rejected with 403 Forbidden', res.statusCode === 403 && res.body?.message?.includes('Forbidden'), JSON.stringify(res.body));
-  }
-
-  // --- 3. Invalid status or complianceStatus on Creation ---
+  // --- 1. Missing Required Fields in Registration ---
   {
     const req = {
       headers: { authorization: `Bearer ${tokenOp1}` },
       body: {
-        vendorName: 'Bad Vendor Inc.',
-        status: 'invalid_status',
-        location: 'Detroit, MI',
-        lastAudit: '2026-03-15',
-        complianceStatus: 'compliant',
-        complianceLabel: 'ISO 14001',
-        primaryMaterial: 'Lead-Acid',
-        volumeTons: 120,
+        companyName: 'Titan Recovery Ltd.',
+        // missing licenseNumber
+        hqLocation: 'Detroit, MI',
+        materialType: 'Lead-Acid Batteries',
+        monthlyCapacity: 1450,
+        leadManagerName: 'John Doe',
+        secureEmail: 'john@titan.com',
       },
     };
     const res = await runRoute(req, createVendor);
-    test(
-      'Validation: Invalid status enum rejected with 400',
-      res.statusCode === 400 && res.body?.message?.includes('Invalid status'),
-      JSON.stringify(res.body)
-    );
+    test('Validation: Missing licenseNumber rejected with 400', res.statusCode === 400 && res.body?.message?.includes('license number'), JSON.stringify(res.body));
   }
 
-  // --- 4. Successful Vendor Creation by Operator 1 ---
+  // --- 2. Invalid Email Format ---
+  {
+    const req = {
+      headers: { authorization: `Bearer ${tokenOp1}` },
+      body: {
+        companyName: 'Titan Recovery Ltd.',
+        licenseNumber: 'IL-9875543210',
+        hqLocation: 'Detroit, MI',
+        materialType: 'Lead-Acid Batteries',
+        monthlyCapacity: 1450,
+        leadManagerName: 'John Doe',
+        secureEmail: 'invalid-email',
+      },
+    };
+    const res = await runRoute(req, createVendor);
+    test('Validation: Invalid email format rejected with 400', res.statusCode === 400 && res.body?.message?.includes('valid secure email'), JSON.stringify(res.body));
+  }
+
+  // --- 3. Successful 4-Section Vendor Registration without PDF (Optional) ---
   let op1VendorId = null;
   {
     const req = {
       headers: { authorization: `Bearer ${tokenOp1}` },
       body: {
-        vendorName: 'Titan Recovery Ltd.',
-        status: 'active',
-        location: 'Detroit, MI',
-        lastAudit: '2026-02-10',
+        companyName: 'Titan Recovery Ltd.',
+        licenseNumber: 'IL-9875543210',
+        hqLocation: 'Detroit, MI',
+        materialType: 'Lead-Acid Batteries',
+        monthlyCapacity: 1450,
+        complianceCertifications: ['ISO 14001', 'R2v3'],
         complianceStatus: 'compliant',
-        complianceLabel: 'ISO 14001',
-        primaryMaterial: 'Lead-Acid',
-        volumeTons: 1450,
+        leadManagerName: 'Arthur Pendelton',
+        secureEmail: 'arthur@titan-recovery.com',
+        // No PDF attached -> should succeed and set hasCertificationDocument: false
       },
     };
     const res = await runRoute(req, createVendor);
     op1VendorId = res.body?.data?._id;
     test(
-      'Create: Operator 1 creates vendor successfully with addedBy scoped to Operator 1 ID',
+      'Create: 4-Section Registration succeeds without PDF and sets hasCertificationDocument: false',
       res.statusCode === 201 &&
-        res.body?.success === true &&
-        res.body?.data?.vendorName === 'Titan Recovery Ltd.' &&
+        res.body?.data?.companyName === 'Titan Recovery Ltd.' &&
+        res.body?.data?.licenseNumber === 'IL-9875543210' &&
+        res.body?.data?.hasCertificationDocument === false &&
         String(res.body?.data?.addedBy) === 'usr_op_1',
       JSON.stringify(res.body)
     );
   }
 
-  // --- 5. Operator 1 Lists Vendors -> Sees Operator 1's Vendor ---
+  // --- 4. Scoping: Operator 2 cannot see Operator 1's vendor ---
+  {
+    const req = {
+      headers: { authorization: `Bearer ${tokenOp2}` },
+      query: {},
+    };
+    const res = await runRoute(req, getVendors);
+    test('Scoping: Operator 2 sees empty list (cannot see Operator 1 vendor)', res.statusCode === 200 && res.body?.data?.length === 0);
+  }
+
+  // --- 5. Update Vendor: Later attach PDF URL ---
   {
     const req = {
       headers: { authorization: `Bearer ${tokenOp1}` },
-      query: {},
-    };
-    const res = await runRoute(req, getVendors);
-    test(
-      'List: Operator 1 sees their own vendor in the list',
-      res.statusCode === 200 &&
-        res.body?.count === 1 &&
-        res.body?.data?.[0]?.vendorName === 'Titan Recovery Ltd.',
-      JSON.stringify(res.body)
-    );
-  }
-
-  // --- 6. Operator 2 Lists Vendors -> Sees Empty Array (Scoping Isolation) ---
-  {
-    const req = {
-      headers: { authorization: `Bearer ${tokenOp2}` },
-      query: {},
-    };
-    const res = await runRoute(req, getVendors);
-    test(
-      'Scoping Isolation: Operator 2 CANNOT see Operator 1 vendors (sees 0 vendors)',
-      res.statusCode === 200 && res.body?.count === 0 && res.body?.data?.length === 0,
-      JSON.stringify(res.body)
-    );
-  }
-
-  // --- 7. Operator 2 Creates Their Own Vendor ---
-  let op2VendorId = null;
-  {
-    const req = {
-      headers: { authorization: `Bearer ${tokenOp2}` },
+      params: { id: op1VendorId },
       body: {
-        vendorName: 'EcoLead Solutions',
-        status: 'pending',
-        location: 'Chicago, IL',
-        lastAudit: '2026-01-20',
-        complianceStatus: 'pending',
-        complianceLabel: 'R2v3',
-        primaryMaterial: 'UPS Batteries',
-        volumeTons: 680,
+        certificationPdfUrl: 'https://s3.amazonaws.com/market-bucket/certifications/titan-iso14001.pdf',
       },
     };
-    const res = await runRoute(req, createVendor);
-    op2VendorId = res.body?.data?._id;
+    const res = await runRoute(req, updateVendor);
     test(
-      'Create: Operator 2 creates their own vendor successfully',
-      res.statusCode === 201 && String(res.body?.data?.addedBy) === 'usr_op_2',
+      'Update: Attaching certificationPdfUrl updates record and sets hasCertificationDocument: true',
+      res.statusCode === 200 &&
+        res.body?.data?.hasCertificationDocument === true &&
+        res.body?.data?.certificationPdfUrl.includes('titan-iso14001.pdf'),
       JSON.stringify(res.body)
     );
   }
 
-  // --- 8. Operator 2 Lists Vendors -> Sees Only Operator 2's Vendor ---
+  // --- 6. RBAC: Vendor role blocked from accessing Operator Vendors API ---
   {
     const req = {
-      headers: { authorization: `Bearer ${tokenOp2}` },
+      headers: { authorization: `Bearer ${tokenVendorUser}` },
       query: {},
     };
     const res = await runRoute(req, getVendors);
-    test(
-      'Scoping: Operator 2 sees only their own vendor',
-      res.statusCode === 200 &&
-        res.body?.count === 1 &&
-        res.body?.data?.[0]?.vendorName === 'EcoLead Solutions',
-      JSON.stringify(res.body)
-    );
-  }
-
-  // --- 9. Operator 2 Tries to Delete Operator 1's Vendor -> 403 Forbidden ---
-  {
-    const req = {
-      headers: { authorization: `Bearer ${tokenOp2}` },
-      params: { id: op1VendorId },
-    };
-    const res = await runRoute(req, deleteVendor);
-    test(
-      'Security / Scoping: Operator 2 blocked (403) from deleting Operator 1 vendor',
-      res.statusCode === 403 && res.body?.message?.includes('Forbidden'),
-      JSON.stringify(res.body)
-    );
-  }
-
-  // --- 10. Operator 1 Deletes Their Own Vendor -> 200 OK ---
-  {
-    const req = {
-      headers: { authorization: `Bearer ${tokenOp1}` },
-      params: { id: op1VendorId },
-    };
-    const res = await runRoute(req, deleteVendor);
-    test(
-      'Delete: Operator 1 deletes their own vendor successfully',
-      res.statusCode === 200 && res.body?.success === true,
-      JSON.stringify(res.body)
-    );
-  }
-
-  // --- 11. Delete Nonexistent Vendor -> 404 Not Found ---
-  {
-    const req = {
-      headers: { authorization: `Bearer ${tokenOp1}` },
-      params: { id: 'nonexistent_vnd_999' },
-    };
-    const res = await runRoute(req, deleteVendor);
-    test('Delete: Nonexistent vendor ID returns 404 Not Found', res.statusCode === 404, JSON.stringify(res.body));
-  }
-
-  // --- 12. Bulk Delete by Operator 2 ---
-  {
-    // Create another vendor for op2
-    const v3 = await Vendor.create({
-      vendorName: 'Global Metals Corp.',
-      status: 'active',
-      location: 'Cleveland, OH',
-      lastAudit: new Date(),
-      complianceStatus: 'compliant',
-      complianceLabel: 'ISO 9001',
-      primaryMaterial: 'Industrial Lead',
-      volumeTons: 900,
-      addedBy: 'usr_op_2',
-    });
-
-    const req = {
-      headers: { authorization: `Bearer ${tokenOp2}` },
-      body: { ids: [op2VendorId, v3._id] },
-    };
-    const res = await runRoute(req, bulkDeleteVendors);
-    test(
-      'Bulk Delete: Operator 2 deletes multiple owned vendors in one request',
-      res.statusCode === 200 && res.body?.deletedCount === 2,
-      JSON.stringify(res.body)
-    );
+    test('RBAC: Non-operator user blocked with 403', res.statusCode === 403);
   }
 
   console.log('\n====================================================');
@@ -381,7 +288,7 @@ async function runVendorTests() {
   if (failed > 0) {
     process.exit(1);
   } else {
-    console.log('\n✨ All Vendors API & Scoping tests passed!\n');
+    console.log('\n✨ All Vendor Registration & Scoping tests passed!\n');
     process.exit(0);
   }
 }

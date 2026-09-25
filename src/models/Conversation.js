@@ -1,0 +1,54 @@
+import mongoose from 'mongoose';
+
+const conversationSchema = new mongoose.Schema(
+  {
+    operator: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: [true, 'Operator is required'],
+      index: true,
+    },
+    vendor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Vendor',
+      required: [true, 'Vendor is required'],
+      index: true,
+    },
+    lastMessage: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Message',
+    },
+    lastMessageText: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    lastMessageType: {
+      type: String,
+      enum: ['text', 'bid_received'],
+      default: 'text',
+    },
+    lastMessageAt: {
+      type: Date,
+      default: Date.now,
+      index: true,
+    },
+    unreadCountOperator: {
+      type: Number,
+      default: 0,
+    },
+    unreadCountVendor: {
+      type: Number,
+      default: 0,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+// Compound index to ensure 1 conversation per operator & vendor pair
+conversationSchema.index({ operator: 1, vendor: 1 }, { unique: true });
+
+export const Conversation = mongoose.model('Conversation', conversationSchema);
+export default Conversation;

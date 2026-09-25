@@ -7,9 +7,11 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node test-auth.js && node test-vendors.js",
+    "test": "node test-auth.js && node test-vendors.js && node test-uploads.js && node test-messages.js",
     "test:auth": "node test-auth.js",
-    "test:vendors": "node test-vendors.js"
+    "test:vendors": "node test-vendors.js",
+    "test:uploads": "node test-uploads.js",
+    "test:messages": "node test-messages.js"
   },
   "keywords": [
     "mern",
@@ -19,12 +21,15 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1140.0",
+    "@aws-sdk/s3-request-presigner": "^3.1140.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^8.10.1"
+    "mongoose": "^8.10.1",
+    "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.9"

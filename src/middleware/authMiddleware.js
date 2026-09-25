@@ -22,7 +22,12 @@ export const protect = async (req, res, next) => {
   }
 
   try {
-    const jwtSecret = process.env.JWT_SECRET || 'dev_jwt_secret_change_in_production';
+    const jwtSecret = process.env.JWT_SECRET;
+    if (!jwtSecret) {
+      return res.status(500).json({
+        message: 'Server configuration error: JWT_SECRET is not configured',
+      });
+    }
     const decoded = jwt.verify(token, jwtSecret);
 
     const user = await User.findById(decoded.id).select('-password');
