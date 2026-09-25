@@ -10,6 +10,7 @@ import vendorRoutes from './routes/vendorRoutes.js';
 import uploadRoutes from './routes/uploadRoutes.js';
 import conversationRoutes from './routes/conversationRoutes.js';
 import bidRoutes from './routes/bidRoutes.js';
+import orderRoutes from './routes/orderRoutes.js';
 import { initSocket } from './socket.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -57,6 +58,7 @@ app.use('/api/vendors', vendorRoutes);
 app.use('/api/uploads', uploadRoutes);
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/bids', bidRoutes);
+app.use('/api/orders', orderRoutes);
 app.use('/api/products', productRoutes);
 
 // Error handling middleware
