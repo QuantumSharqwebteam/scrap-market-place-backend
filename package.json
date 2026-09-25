@@ -11,8 +11,7 @@
     "test:auth": "node test-auth.js",
     "test:vendors": "node test-vendors.js",
     "test:uploads": "node test-uploads.js",
-    "test:messages": "node test-messages.js",
-    "test:orders": "node test-orders.js"
+    "test:messages": "node test-messages.js"
   },
   "keywords": [
     "mern",

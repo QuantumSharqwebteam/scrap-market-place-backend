@@ -198,7 +198,7 @@ const runOrderTests = async () => {
 
   // 1. Validation check on Create Order
   {
-    const req = { user: op1, body: { commodity: 'Lead-Acid Batteries' } };
+    const req = { user: op1, body: { commodity: 'Lead-Acid Batteries' } }; // missing vendorId and quantity
     const res = createMockRes();
     await createOrder(req, res, () => {});
     assert(res.statusCode === 400, 'Validation: Missing required vendorId rejected with 400');
@@ -286,10 +286,12 @@ const runOrderTests = async () => {
     const res = createMockRes();
     await getOrderStats(req, res, () => {});
     const stats = res.body?.stats;
+    const expectedMT = 22.0 + 45.5 + 15.2 + 30.0; // 112.7 MT
+    const expectedValue = 42240 + 105105 + 35112 + 57000; // $239,457
     assert(
       res.statusCode === 200 &&
-        stats?.activeShipments === 1 &&
-        stats?.pendingVerification === 1 &&
+        stats?.activeShipments === 1 && // 1 On the Way
+        stats?.pendingVerification === 1 && // 1 Awaiting Docs
         stats?.totalProcurementMT === 112.7 &&
         stats?.totalProcurementValue === 239457,
       `Stats: Computed 1 Active Shipment, 1 Pending Verification, ${stats?.totalProcurementMT} MT, and $${stats?.totalProcurementValue} USD value accurately from database`
@@ -320,7 +322,7 @@ const runOrderTests = async () => {
     );
   }
 
-  // 6. Document Upload Action
+  // 6. Document Upload Action (Transition from Awaiting Docs to Processing)
   {
     const req = {
       user: op1,
@@ -372,3 +374,4 @@ const runOrderTests = async () => {
 };
 
 runOrderTests();
+

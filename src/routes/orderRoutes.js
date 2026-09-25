@@ -30,3 +30,4 @@ router.patch('/:id/status', updateOrderStatus);
 router.post('/:id/upload-doc', uploadOrderDocument);
 
 export default router;
+

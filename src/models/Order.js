@@ -138,3 +138,4 @@ orderSchema.pre('validate', function (next) {
 
 export const Order = mongoose.model('Order', orderSchema);
 export default Order;
+
