@@ -7,7 +7,9 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node test-auth.js"
+    "test": "node test-auth.js && node test-vendors.js",
+    "test:auth": "node test-auth.js",
+    "test:vendors": "node test-vendors.js"
   },
   "keywords": [
     "mern",
