@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+﻿import mongoose from 'mongoose';
 
 const vendorSchema = new mongoose.Schema(
   {
@@ -93,6 +93,42 @@ const vendorSchema = new mongoose.Schema(
       trim: true,
       lowercase: true,
       match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please provide a valid email address'],
+    },
+
+    // Extended Profile Details
+    commissionTier: {
+      type: String,
+      trim: true,
+      default: 'Gold - 10%',
+    },
+    userGroups: {
+      type: [String],
+      default: [],
+    },
+    registrationNumber: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    outerId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    brandLogoUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    approvalPolicyUrl: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    approvalPolicyName: {
+      type: String,
+      trim: true,
+      default: '',
     },
 
     // Status & Operator Multi-Tenant Scoping

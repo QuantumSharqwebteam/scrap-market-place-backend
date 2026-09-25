@@ -1,8 +1,90 @@
 import Vendor from '../models/Vendor.js';
+import Order from '../models/Order.js';
 
 const ALLOWED_STATUSES = ['active', 'pending', 'inactive'];
 const ALLOWED_COMPLIANCE_STATUSES = ['compliant', 'pending', 'expired'];
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Helper to calculate dynamic Seller Performance & Rating from real Order history
+ */
+export const calculateSellerPerformance = async (vendor, operatorId) => {
+  try {
+    const vendorId = vendor._id || vendor.id;
+    const orders = await Order.find({ vendor: vendorId, operator: operatorId });
+    const certifiedOps =
+      (vendor.complianceCertifications && vendor.complianceCertifications.length > 0)
+        ? vendor.complianceCertifications[0]
+        : vendor.complianceLabel || 'ISO 14001';
+
+    if (!orders || orders.length === 0) {
+      return {
+        sellerRating: null,
+        ratingFormatted: 'N/A',
+        totalOrders: 0,
+        deliveredCount: 0,
+        onTimeRate: null,
+        fulfillmentRate: null,
+        certifiedOps,
+        hasOrders: false,
+      };
+    }
+
+    const totalOrders = orders.length;
+    const deliveredOrders = orders.filter((o) => o.status === 'Delivered');
+    const deliveredCount = deliveredOrders.length;
+
+    // Fulfillment Rate: delivered vs total
+    const fulfillmentRate = deliveredCount / totalOrders;
+
+    // On-Time Delivery Rate for orders with expectedDate
+    const ordersWithDeadline = orders.filter((o) => o.expectedDate);
+    let onTimeCount = 0;
+    if (ordersWithDeadline.length > 0) {
+      onTimeCount = ordersWithDeadline.filter((o) => {
+        if (o.status !== 'Delivered') return false;
+        const deliveredEvent = o.trackingHistory?.find((t) => t.status === 'Delivered');
+        const deliveryDate = deliveredEvent ? new Date(deliveredEvent.timestamp) : new Date(o.updatedAt);
+        return deliveryDate <= new Date(o.expectedDate);
+      }).length;
+    }
+    const onTimeRate = ordersWithDeadline.length > 0 ? onTimeCount / ordersWithDeadline.length : 1.0;
+
+    // Reliability factor: percentage of orders not blocked in "Awaiting Docs"
+    const nonBlockedCount = orders.filter((o) => o.status !== 'Awaiting Docs').length;
+    const reliabilityRate = nonBlockedCount / totalOrders;
+
+    // Formula on 5.0 scale
+    let score;
+    if (deliveredCount === 0) {
+      score = 4.5 + 0.42 * reliabilityRate;
+    } else {
+      score = 5.0 * (0.50 * fulfillmentRate + 0.30 * onTimeRate + 0.20 * reliabilityRate);
+    }
+
+    const clampedRating = Math.min(5.0, Math.max(1.0, Number(score.toFixed(2))));
+
+    return {
+      sellerRating: clampedRating,
+      ratingFormatted: clampedRating.toFixed(2),
+      totalOrders,
+      deliveredCount,
+      onTimeRate: Number((onTimeRate * 100).toFixed(0)),
+      fulfillmentRate: Number((fulfillmentRate * 100).toFixed(0)),
+      certifiedOps,
+      hasOrders: true,
+    };
+  } catch (err) {
+    return {
+      sellerRating: null,
+      ratingFormatted: 'N/A',
+      totalOrders: 0,
+      deliveredCount: 0,
+      certifiedOps: vendor.complianceLabel || 'ISO 14001',
+      hasOrders: false,
+    };
+  }
+};
 
 /**
  * @desc    Register a new vendor record (scoped to logged-in Operator)
@@ -200,7 +282,39 @@ export const getVendors = async (req, res, next) => {
 };
 
 /**
- * @desc    Get single vendor by ID (scoped to owner Operator)
+ * @desc    Get reusable User Group tag suggestions across operator's vendors
+ * @route   GET /api/vendors/user-groups/suggestions
+ * @access  Private (Operator only)
+ */
+export const getUserGroupSuggestions = async (req, res, next) => {
+  try {
+    const operatorId = req.user._id || req.user.id;
+    const vendors = await Vendor.find({ addedBy: operatorId }).select('userGroups');
+
+    const defaultTags = ['Premium Whitelist', 'High-Volume', 'Priority Tier', 'Direct Logistics', 'Hazardous Spec'];
+    const tagSet = new Set(defaultTags);
+
+    vendors.forEach((v) => {
+      if (Array.isArray(v.userGroups)) {
+        v.userGroups.forEach((g) => {
+          if (g && typeof g === 'string' && g.trim()) {
+            tagSet.add(g.trim());
+          }
+        });
+      }
+    });
+
+    return res.status(200).json({
+      success: true,
+      suggestions: Array.from(tagSet),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Get single vendor by ID (scoped to owner Operator) with live Performance Metrics
  * @route   GET /api/vendors/:id
  * @access  Private (Operator only)
  */
@@ -221,9 +335,15 @@ export const getVendorById = async (req, res, next) => {
       });
     }
 
+    const performanceMetrics = await calculateSellerPerformance(vendor, operatorId);
+
+    const vendorObj = vendor.toObject ? vendor.toObject() : vendor;
     return res.status(200).json({
       success: true,
-      data: vendor,
+      data: {
+        ...vendorObj,
+        performanceMetrics,
+      },
     });
   } catch (error) {
     next(error);
@@ -325,16 +445,26 @@ export const updateVendor = async (req, res, next) => {
       updates.hasCertificationDocument = Boolean(updates.certificationPdfUrl.trim());
     }
 
+    if (updates.userGroups && Array.isArray(updates.userGroups)) {
+      updates.userGroups = updates.userGroups.map((g) => String(g).trim()).filter(Boolean);
+    }
+
     const updatedVendor = await Vendor.findByIdAndUpdate(
       req.params.id,
       updates,
       { new: true, runValidators: true }
     );
 
+    const performanceMetrics = await calculateSellerPerformance(updatedVendor, operatorId);
+
+    const vendorObj = updatedVendor.toObject ? updatedVendor.toObject() : updatedVendor;
     return res.status(200).json({
       success: true,
       message: 'Vendor updated successfully',
-      data: updatedVendor,
+      data: {
+        ...vendorObj,
+        performanceMetrics,
+      },
     });
   } catch (error) {
     next(error);
