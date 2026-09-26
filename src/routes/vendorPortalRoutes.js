@@ -1,0 +1,55 @@
+import express from 'express';
+import {
+  getVendorOverview,
+  getOrderApprovals,
+  respondToOrderApproval,
+  getVendorOrderStats,
+  getVendorOrderRequests,
+  acceptVendorOrderRequest,
+  rejectVendorOrderRequest,
+  getVendorMarketplaceInsights,
+} from '../controllers/vendorPortalController.js';
+import {
+  getVendorSettings,
+  updateVendorProfile,
+  uploadFacilityImages,
+  getVendorCertifications,
+  addVendorCertification,
+  updateOperationalPreferences,
+  updateNotificationPreferences,
+  updateAccountDetails,
+} from '../controllers/vendorSettingsController.js';
+import {
+  uploadFacilityImagesMiddleware,
+  uploadCertificationMiddleware,
+} from '../middleware/uploadMiddleware.js';
+import { protect, requirePermission, authorize } from '../middleware/authMiddleware.js';
+import { PERMISSIONS } from '../config/permissions.js';
+
+const router = express.Router();
+
+router.use(protect);
+
+// Vendor Overview & Approvals
+router.get('/overview', requirePermission(PERMISSIONS.ORDERS_READ), getVendorOverview);
+router.get('/order-approvals', requirePermission(PERMISSIONS.ORDERS_READ), getOrderApprovals);
+router.post('/order-approvals/:id/respond', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), respondToOrderApproval);
+
+// Order Requests Ledger Endpoints
+router.get('/orders/stats', requirePermission(PERMISSIONS.ORDERS_READ), getVendorOrderStats);
+router.get('/orders', requirePermission(PERMISSIONS.ORDERS_READ), getVendorOrderRequests);
+router.post('/orders/:id/accept', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), acceptVendorOrderRequest);
+router.post('/orders/:id/reject', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), rejectVendorOrderRequest);
+router.get('/insights', requirePermission(PERMISSIONS.ORDERS_READ), getVendorMarketplaceInsights);
+
+// Vendor Settings & Certifications Endpoints
+router.get('/settings', authorize('vendor'), getVendorSettings);
+router.put('/settings/profile', authorize('vendor'), updateVendorProfile);
+router.post('/settings/facility-images', authorize('vendor'), uploadFacilityImagesMiddleware, uploadFacilityImages);
+router.get('/certifications', authorize('vendor'), getVendorCertifications);
+router.post('/certifications', authorize('vendor'), uploadCertificationMiddleware, addVendorCertification);
+router.put('/settings/operational-preferences', authorize('vendor'), updateOperationalPreferences);
+router.put('/settings/notifications', authorize('vendor'), updateNotificationPreferences);
+router.put('/settings/account', authorize('vendor'), updateAccountDetails);
+
+export default router;

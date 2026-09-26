@@ -105,6 +105,7 @@ userSchema.methods.toSafeObject = function () {
     email: this.email,
     role: this.role,
     vendor: this.vendor,
+    twoFactorEnabled: Boolean(this.twoFactorEnabled),
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   };

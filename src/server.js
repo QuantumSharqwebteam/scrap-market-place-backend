@@ -14,6 +14,7 @@ import orderRoutes from './routes/orderRoutes.js';
 import lotRoutes from './routes/lotRoutes.js';
 import reviewRoutes from './routes/reviewRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
+import vendorPortalRoutes from './routes/vendorPortalRoutes.js';
 import { initSocket } from './socket.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -42,6 +43,8 @@ initSocket(httpServer);
 app.use(cors({
   origin: process.env.CLIENT_URL || 'http://localhost:5173',
   credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 app.use(express.json());
 
@@ -66,6 +69,8 @@ app.use('/api/lots', lotRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/products', productRoutes);
+app.use('/api/vendor-portal', vendorPortalRoutes);
+app.use('/api/vendor', vendorPortalRoutes);
 
 // Error handling middleware
 app.use(errorHandler);

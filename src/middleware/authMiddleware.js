@@ -1,6 +1,8 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
+import { hasAllPermissions, hasAnyPermission, PERMISSIONS, ROLES } from '../config/permissions.js';
+
 
 /**
  * Middleware to verify JWT token and protect routes.
@@ -91,7 +93,6 @@ export const authorize = (...roles) => {
     const normalizedAllowedRoles = roles.flat().map((r) => String(r).toLowerCase());
     const userRole = (req.user.role || '').toLowerCase();
 
-
     if (!normalizedAllowedRoles.includes(userRole)) {
       return res.status(403).json({
         message: `Forbidden: Access denied. Role '${req.user.role}' is not authorized to access this resource.`,
@@ -101,3 +102,60 @@ export const authorize = (...roles) => {
     next();
   };
 };
+
+/**
+ * Middleware to restrict access based on granular permissions (RBAC).
+ * Must be used after the `protect` middleware.
+ * 
+ * @param {...string} permissions - Required permissions (all must be satisfied)
+ */
+export const requirePermission = (...permissions) => {
+  const requiredPerms = permissions.flat();
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({
+        message: 'Not authorized, user not authenticated',
+      });
+    }
+
+    const userRole = req.user.role || '';
+    const hasAccess = hasAllPermissions(userRole, requiredPerms);
+
+    if (!hasAccess) {
+      return res.status(403).json({
+        message: `Forbidden: Insufficient permissions for role '${userRole}'. Required: [${requiredPerms.join(', ')}]`,
+      });
+    }
+
+    next();
+  };
+};
+
+/**
+ * Middleware to restrict access requiring ANY of the listed permissions.
+ * Must be used after the `protect` middleware.
+ * 
+ * @param {...string} permissions - Allowed permissions (at least one must be satisfied)
+ */
+export const requireAnyPermission = (...permissions) => {
+  const anyPerms = permissions.flat();
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({
+        message: 'Not authorized, user not authenticated',
+      });
+    }
+
+    const userRole = req.user.role || '';
+    const hasAccess = hasAnyPermission(userRole, anyPerms);
+
+    if (!hasAccess) {
+      return res.status(403).json({
+        message: `Forbidden: Insufficient permissions for role '${userRole}'.`,
+      });
+    }
+
+    next();
+  };
+};
+

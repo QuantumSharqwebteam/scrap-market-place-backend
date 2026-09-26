@@ -8,7 +8,8 @@ import {
   getMessages,
   sendMessage,
 } from '../controllers/messageController.js';
-import { protect } from '../middleware/authMiddleware.js';
+import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
@@ -16,16 +17,17 @@ const router = express.Router();
 router.use(protect);
 
 router.route('/')
-  .get(getConversations);
+  .get(requirePermission(PERMISSIONS.MESSAGES_READ), getConversations);
 
 router.route('/vendor/:vendorId')
-  .post(getOrCreateConversation);
+  .post(requirePermission(PERMISSIONS.MESSAGES_SEND), getOrCreateConversation);
 
 router.route('/:id')
-  .get(getConversationById);
+  .get(requirePermission(PERMISSIONS.MESSAGES_READ), getConversationById);
 
 router.route('/:id/messages')
-  .get(getMessages)
-  .post(sendMessage);
+  .get(requirePermission(PERMISSIONS.MESSAGES_READ), getMessages)
+  .post(requirePermission(PERMISSIONS.MESSAGES_SEND), sendMessage);
 
 export default router;
+

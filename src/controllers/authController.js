@@ -1,5 +1,8 @@
 import jwt from 'jsonwebtoken';
+import { generateSecret, generateURI, verifySync } from 'otplib';
+import QRCode from 'qrcode';
 import User from '../models/User.js';
+import { encrypt, decrypt } from '../utils/cryptoUtils.js';
 
 /**
  * Generate signed JWT token
@@ -21,7 +24,7 @@ const generateToken = (id, role) => {
 /**
  * Enforce server-side password strength rules
  */
-const validatePasswordStrength = (password) => {
+export const validatePasswordStrength = (password) => {
   if (typeof password !== 'string') return false;
   const hasMinLength = password.length >= 8;
   const hasUpperCase = /[A-Z]/.test(password);
@@ -112,7 +115,6 @@ export const register = async (req, res, next) => {
       user: user.toSafeObject(),
     });
   } catch (error) {
-    // Handle MongoDB duplicate key error if reached race condition
     if (error.code === 11000) {
       return res.status(409).json({
         message: 'An account with this email address already exists',
@@ -123,7 +125,7 @@ export const register = async (req, res, next) => {
 };
 
 /**
- * @desc    Authenticate user & get token
+ * @desc    Authenticate user & get token (or prompt for 2FA if enabled)
  * @route   POST /api/auth/login
  * @access  Public
  */
@@ -172,6 +174,28 @@ export const login = async (req, res, next) => {
       }
     }
 
+    // Check if user has TOTP 2FA enabled
+    if (user.twoFactorEnabled) {
+      const pendingToken = jwt.sign(
+        { id: user._id, role: user.role, type: '2fa_pending' },
+        process.env.JWT_SECRET,
+        { expiresIn: '5m' }
+      );
+
+      return res.status(200).json({
+        success: true,
+        requires2FA: true,
+        pendingToken,
+        message: 'Two-factor authentication code required',
+        user: {
+          id: user._id,
+          fullName: user.fullName,
+          email: user.email,
+          role: user.role,
+        },
+      });
+    }
+
     const token = generateToken(user._id, user.role);
 
     return res.status(200).json({
@@ -179,6 +203,285 @@ export const login = async (req, res, next) => {
       message: 'Login successful',
       token,
       user: user.toSafeObject(),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Verify 2FA during login to issue full JWT token
+ * @route   POST /api/auth/2fa/login-verify
+ * @access  Public
+ */
+export const loginVerify2FA = async (req, res, next) => {
+  try {
+    const { pendingToken, code } = req.body;
+
+    if (!pendingToken || !code) {
+      return res.status(400).json({
+        success: false,
+        message: 'Both pendingToken and 6-digit verification code are required',
+      });
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(pendingToken, process.env.JWT_SECRET);
+    } catch (err) {
+      return res.status(401).json({
+        success: false,
+        message: '2FA session expired or invalid. Please log in again.',
+      });
+    }
+
+    if (decoded.type !== '2fa_pending') {
+      return res.status(401).json({
+        success: false,
+        message: 'Invalid authentication token type',
+      });
+    }
+
+    const user = await User.findById(decoded.id).select('+twoFactorSecret');
+    if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
+      return res.status(401).json({
+        success: false,
+        message: '2FA authentication failed or is not active for this account',
+      });
+    }
+
+    const plainSecret = decrypt(user.twoFactorSecret);
+    const result = verifySync({ token: String(code).trim(), secret: plainSecret });
+
+    if (!result || !result.valid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid 2FA verification code. Please check your authenticator app and try again.',
+      });
+    }
+
+    const token = generateToken(user._id, user.role);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Two-factor authentication successful. Login complete.',
+      token,
+      user: user.toSafeObject(),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Change user password (requires current password verification)
+ * @route   POST /api/auth/change-password
+ * @access  Private (Authenticated)
+ */
+export const changePassword = async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword, confirmNewPassword, confirmPassword } = req.body;
+    const targetConfirm = confirmNewPassword || confirmPassword;
+
+    if (!currentPassword || !newPassword || !targetConfirm) {
+      return res.status(400).json({
+        success: false,
+        message: 'All fields are required: currentPassword, newPassword, confirmNewPassword',
+      });
+    }
+
+    if (newPassword !== targetConfirm) {
+      return res.status(400).json({
+        success: false,
+        message: 'New password and confirm password do not match',
+      });
+    }
+
+    if (!validatePasswordStrength(newPassword)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Password must be at least 8 characters long and contain at least one uppercase letter, one number, and one symbol',
+      });
+    }
+
+    const user = await User.findById(req.user._id).select('+password');
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User account not found',
+      });
+    }
+
+    const isMatch = await user.comparePassword(currentPassword);
+    if (!isMatch) {
+      return res.status(401).json({
+        success: false,
+        message: 'Current password is incorrect',
+      });
+    }
+
+    user.password = newPassword;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Password updated successfully',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Initialize TOTP 2FA setup (returns QR code & secret, sets pending temp secret)
+ * @route   POST /api/auth/2fa/setup
+ * @access  Private (Authenticated)
+ */
+export const setup2FA = async (req, res, next) => {
+  try {
+    const secret = generateSecret();
+    const otpauthUrl = generateURI({
+      secret,
+      label: req.user.email,
+      issuer: 'LeadTrack Marketplace',
+    });
+
+    const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl);
+
+    const user = await User.findById(req.user._id).select('+twoFactorTempSecret');
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User account not found',
+      });
+    }
+
+    // Encrypt temporary secret before persisting
+    user.twoFactorTempSecret = encrypt(secret);
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: '2FA setup initiated. Scan the QR code or enter the secret in your authenticator app.',
+      secret,
+      manualSecret: secret,
+      otpauthUrl,
+      qrCode: qrCodeDataUrl,
+      qrCodeDataUrl,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Verify and activate pending 2FA secret
+ * @route   POST /api/auth/2fa/verify
+ * @access  Private (Authenticated)
+ */
+export const verify2FA = async (req, res, next) => {
+  try {
+    const { code } = req.body;
+
+    if (!code || !String(code).trim()) {
+      return res.status(400).json({
+        success: false,
+        message: '6-digit verification code is required',
+      });
+    }
+
+    const user = await User.findById(req.user._id).select('+twoFactorTempSecret +twoFactorSecret');
+    if (!user || !user.twoFactorTempSecret) {
+      return res.status(400).json({
+        success: false,
+        message: 'No pending 2FA setup found. Please initiate 2FA setup first.',
+      });
+    }
+
+    const plainSecret = decrypt(user.twoFactorTempSecret);
+    const result = verifySync({ token: String(code).trim(), secret: plainSecret });
+
+    if (!result || !result.valid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid 2FA verification code. Please check your authenticator app and try again.',
+      });
+    }
+
+    user.twoFactorSecret = user.twoFactorTempSecret;
+    user.twoFactorTempSecret = '';
+    user.twoFactorEnabled = true;
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Two-factor authentication enabled successfully',
+      twoFactorEnabled: true,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Disable 2FA (requires current password AND valid 2FA code)
+ * @route   POST /api/auth/2fa/disable
+ * @access  Private (Authenticated)
+ */
+export const disable2FA = async (req, res, next) => {
+  try {
+    const { password, code } = req.body;
+
+    if (!password || !code) {
+      return res.status(400).json({
+        success: false,
+        message: 'Both current password and a valid 2FA code are required to disable 2FA',
+      });
+    }
+
+    const user = await User.findById(req.user._id).select('+password +twoFactorSecret');
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User account not found',
+      });
+    }
+
+    if (!user.twoFactorEnabled) {
+      return res.status(400).json({
+        success: false,
+        message: 'Two-factor authentication is not currently enabled',
+      });
+    }
+
+    const isMatch = await user.comparePassword(password);
+    if (!isMatch) {
+      return res.status(401).json({
+        success: false,
+        message: 'Current password is incorrect',
+      });
+    }
+
+    const plainSecret = decrypt(user.twoFactorSecret);
+    const result = verifySync({ token: String(code).trim(), secret: plainSecret });
+
+    if (!result || !result.valid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid 2FA verification code',
+      });
+    }
+
+    user.twoFactorEnabled = false;
+    user.twoFactorSecret = '';
+    user.twoFactorTempSecret = '';
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Two-factor authentication disabled successfully',
+      twoFactorEnabled: false,
     });
   } catch (error) {
     next(error);

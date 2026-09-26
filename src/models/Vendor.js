@@ -131,6 +131,114 @@ const vendorSchema = new mongoose.Schema(
       default: '',
     },
 
+    // Section 5: Company Profile & Tax Identifiers
+    entityName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    taxId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    headquartersAddress: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+
+    // Section 6: Facility Visual Showcase (Max 3 Images)
+    facilityImages: {
+      type: [String],
+      default: [],
+      validate: [
+        (val) => val.length <= 3,
+        'Cannot exceed maximum of 3 facility images',
+      ],
+    },
+
+    // Section 7: Granular Certifications Ledger
+    certifications: [
+      {
+        name: {
+          type: String,
+          required: [true, 'Certification name is required'],
+          trim: true,
+        },
+        expiryDate: {
+          type: Date,
+          default: null,
+        },
+        status: {
+          type: String,
+          enum: {
+            values: ['active', 'pending', 'expired'],
+            message: 'Status must be active, pending, or expired',
+          },
+          default: 'pending',
+          lowercase: true,
+          trim: true,
+        },
+        documentUrl: {
+          type: String,
+          required: [true, 'Document URL is required'],
+          trim: true,
+        },
+        addedAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
+
+    // Section 8: Operational Preferences & Production Targets
+    operationalPreferences: {
+      materialYieldTargetPercent: {
+        type: Number,
+        default: 95.8,
+      },
+      plantCapacityMT: {
+        type: Number,
+        default: 1200,
+      },
+      typicalLeadPurity: {
+        type: String,
+        trim: true,
+        default: '99.97%',
+      },
+    },
+
+    // Section 9: Default Trade & Listing Terms
+    listingDefaults: {
+      type: [String],
+      enum: {
+        values: ['fobShipping', 'ddpGlobal', 'net30Payment'],
+        message: 'Invalid listing default option',
+      },
+      default: ['fobShipping', 'net30Payment'],
+    },
+
+    // Section 10: Vendor Notification Alerts Configuration
+    notificationPreferences: {
+      newOrderRequests: {
+        type: Boolean,
+        default: true,
+      },
+      successfulSales: {
+        type: Boolean,
+        default: true,
+      },
+      logisticsUpdates: {
+        type: Boolean,
+        default: true,
+      },
+      priceAlerts: {
+        type: Boolean,
+        default: false,
+      },
+    },
+
     // Status & Operator Multi-Tenant Scoping
     status: {
       type: String,

@@ -3,6 +3,11 @@ import {
   register,
   login,
   getMe,
+  changePassword,
+  setup2FA,
+  verify2FA,
+  disable2FA,
+  loginVerify2FA,
 } from '../controllers/authController.js';
 import { protect, authorize } from '../middleware/authMiddleware.js';
 
@@ -11,9 +16,16 @@ const router = express.Router();
 // Public auth routes
 router.post('/register', register);
 router.post('/login', login);
+router.post('/2fa/login-verify', loginVerify2FA);
 
-// Protected user route
+// Protected user routes
 router.get('/me', protect, getMe);
+router.post('/change-password', protect, changePassword);
+
+// Two-Factor Authentication Management routes (Protected)
+router.post('/2fa/setup', protect, setup2FA);
+router.post('/2fa/verify', protect, verify2FA);
+router.post('/2fa/disable', protect, disable2FA);
 
 // Role-protected test routes for verifying role-based access control
 router.get('/operator-test', protect, authorize('operator'), (req, res) => {

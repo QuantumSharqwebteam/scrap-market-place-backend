@@ -8,7 +8,8 @@ import {
   uploadOrderDocument,
   exportOrdersCSV,
 } from '../controllers/orderController.js';
-import { protect, authorize } from '../middleware/authMiddleware.js';
+import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
@@ -16,17 +17,18 @@ const router = express.Router();
 router.use(protect);
 
 router.route('/')
-  .get(authorize('operator', 'vendor'), getOrders)
-  .post(authorize('operator'), createOrder);
+  .get(requirePermission(PERMISSIONS.ORDERS_READ), getOrders)
+  .post(requirePermission(PERMISSIONS.ORDERS_CREATE), createOrder);
 
-router.get('/stats', authorize('operator', 'vendor'), getOrderStats);
-router.get('/export', authorize('operator', 'vendor'), exportOrdersCSV);
+router.get('/stats', requirePermission(PERMISSIONS.ORDERS_READ), getOrderStats);
+router.get('/export', requirePermission(PERMISSIONS.ORDERS_EXPORT), exportOrdersCSV);
 
 router.route('/:id')
-  .get(authorize('operator', 'vendor'), getOrderById);
+  .get(requirePermission(PERMISSIONS.ORDERS_READ), getOrderById);
 
-router.patch('/:id/status', authorize('operator', 'vendor'), updateOrderStatus);
-router.post('/:id/upload-doc', authorize('operator', 'vendor'), uploadOrderDocument);
+router.patch('/:id/status', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), updateOrderStatus);
+router.post('/:id/upload-doc', requirePermission(PERMISSIONS.ORDERS_UPLOAD_DOC), uploadOrderDocument);
 
 export default router;
+
 
