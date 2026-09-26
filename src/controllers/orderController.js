@@ -546,6 +546,34 @@ export const createOrder = async (req, res, next) => {
       return res.status(400).json({ message: 'Order value must be a valid positive amount' });
     }
 
+    const orderAmount = Number(value);
+
+    // High-value transaction 2FA Check (Mandatory for transactions over $10,000 when 2FA is enabled)
+    if (orderAmount > 10000 && req.user.twoFactorEnabled) {
+      const totpCode = req.headers['x-2fa-code'] || req.body.totpCode;
+      if (!totpCode) {
+        return res.status(403).json({
+          requires2FA: true,
+          message: 'Two-Factor Authentication (2FA) verification code is mandatory for transactions over $10,000',
+        });
+      }
+
+      // Verify TOTP Code
+      const User = (await import('../models/User.js')).default;
+      const { decrypt } = await import('../utils/cryptoUtils.js');
+      const { createRequire } = await import('module');
+      const require = createRequire(import.meta.url);
+      const { verifySync } = require('otplib');
+
+      const userDoc = await User.findById(req.user._id).select('+twoFactorSecret');
+      const secret = decrypt(userDoc?.twoFactorSecret);
+      const verification = verifySync({ token: String(totpCode).trim(), secret });
+
+      if (!verification || !verification.valid) {
+        return res.status(400).json({ message: 'Invalid 2FA verification code provided for high-value transaction' });
+      }
+    }
+
     // Verify vendor exists and belongs to this operator
     const vendorDoc = await Vendor.findOne({
       _id: targetVendorId,

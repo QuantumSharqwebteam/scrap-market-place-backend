@@ -1,4 +1,4 @@
-﻿import express from 'express';
+import express from 'express';
 import dotenv from 'dotenv';
 import cors from 'cors';
 import mongoose from 'mongoose';
@@ -13,6 +13,7 @@ import bidRoutes from './routes/bidRoutes.js';
 import orderRoutes from './routes/orderRoutes.js';
 import lotRoutes from './routes/lotRoutes.js';
 import reviewRoutes from './routes/reviewRoutes.js';
+import settingsRoutes from './routes/settingsRoutes.js';
 import { initSocket } from './socket.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
@@ -63,6 +64,7 @@ app.use('/api/bids', bidRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/lots', lotRoutes);
 app.use('/api/reviews', reviewRoutes);
+app.use('/api/settings', settingsRoutes);
 app.use('/api/products', productRoutes);
 
 // Error handling middleware

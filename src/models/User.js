@@ -37,6 +37,33 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
     },
+    // Security & 2FA Configuration
+    twoFactorEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    twoFactorSecret: {
+      type: String,
+      default: '',
+      select: false, // Never returned in normal queries
+    },
+    twoFactorTempSecret: {
+      type: String,
+      default: '',
+      select: false,
+    },
+    securityQuestions: [
+      {
+        question: {
+          type: String,
+          required: true,
+        },
+        answerHash: {
+          type: String,
+          required: true,
+        },
+      },
+    ],
   },
   {
     timestamps: true,
