@@ -21,8 +21,12 @@ export const getMessages = async (req, res, next) => {
       });
     }
 
-    // Scoping authorization check
-    if (conversation.operator.toString() !== userId) {
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const isAuthorized = isVendor
+      ? conversation.vendor?.toString() === req.vendorId?.toString()
+      : conversation.operator?.toString() === userId;
+
+    if (!isAuthorized) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden: You are not authorized to view messages in this conversation',
@@ -70,8 +74,12 @@ export const sendMessage = async (req, res, next) => {
       });
     }
 
-    // Scoping authorization check
-    if (conversation.operator.toString() !== userId.toString()) {
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const isAuthorized = isVendor
+      ? conversation.vendor?._id?.toString() === req.vendorId?.toString() || conversation.vendor?.toString() === req.vendorId?.toString()
+      : conversation.operator?.toString() === userId.toString();
+
+    if (!isAuthorized) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden: You are not authorized to send messages in this conversation',
@@ -87,8 +95,8 @@ export const sendMessage = async (req, res, next) => {
     const message = await Message.create({
       conversation: conversationId,
       sender: userId,
-      senderRole: req.user.role || 'operator',
-      senderName: req.user.fullName || req.user.name || 'Operator',
+      senderRole: isVendor ? 'vendor' : 'operator',
+      senderName: req.user.fullName || (isVendor ? (conversation.vendor?.vendorName || conversation.vendor?.companyName || 'Vendor') : 'Operator'),
       type: type === 'bid_received' ? 'bid_received' : 'text',
       content: content.trim(),
       bid: resolvedBid ? resolvedBid._id : null,

@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import Vendor from '../models/Vendor.js';
 
 /**
  * Middleware to verify JWT token and protect routes.
@@ -38,6 +39,28 @@ export const protect = async (req, res, next) => {
     }
 
     req.user = user;
+
+    // If user is a vendor, resolve and attach linked Vendor record
+    if ((user.role || '').toLowerCase() === 'vendor') {
+      let vendorDoc = null;
+      if (user.vendor) {
+        vendorDoc = await Vendor.findById(user.vendor);
+      }
+      if (!vendorDoc) {
+        vendorDoc = await Vendor.findOne({
+          $or: [{ user: user._id }, { secureEmail: user.email.toLowerCase() }],
+        });
+        if (vendorDoc && !user.vendor) {
+          user.vendor = vendorDoc._id;
+          await User.findByIdAndUpdate(user._id, { vendor: vendorDoc._id });
+        }
+      }
+      if (vendorDoc) {
+        req.vendor = vendorDoc;
+        req.vendorId = vendorDoc._id;
+      }
+    }
+
     next();
   } catch (error) {
     if (error.name === 'TokenExpiredError') {
@@ -65,8 +88,9 @@ export const authorize = (...roles) => {
       });
     }
 
-    const normalizedAllowedRoles = roles.map((r) => r.toLowerCase());
+    const normalizedAllowedRoles = roles.flat().map((r) => String(r).toLowerCase());
     const userRole = (req.user.role || '').toLowerCase();
+
 
     if (!normalizedAllowedRoles.includes(userRole)) {
       return res.status(403).json({

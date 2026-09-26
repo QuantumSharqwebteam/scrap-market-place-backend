@@ -10,13 +10,12 @@ import Message from '../models/Message.js';
 export const getConversations = async (req, res, next) => {
   try {
     const userId = req.user._id || req.user.id;
-
-    // Operator view: all conversations where operator == userId
-    // Vendor view: all conversations where vendor == user's linked vendor record
-    let query = { operator: userId };
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { vendor: req.vendorId } : { operator: userId };
 
     const conversations = await Conversation.find(query)
-      .populate('vendor', 'companyName vendorName licenseNumber location hqLocation materialType primaryMaterial status complianceStatus complianceLabel leadManagerName secureEmail')
+      .populate('vendor', 'companyName vendorName licenseNumber location hqLocation materialType primaryMaterial status complianceStatus complianceLabel leadManagerName secureEmail brandLogoUrl')
+      .populate('operator', 'fullName jobTitle email role')
       .populate({
         path: 'lastMessage',
         populate: {
@@ -44,9 +43,11 @@ export const getConversations = async (req, res, next) => {
 export const getConversationById = async (req, res, next) => {
   try {
     const userId = (req.user._id || req.user.id).toString();
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
 
     const conversation = await Conversation.findById(req.params.id)
-      .populate('vendor', 'companyName vendorName licenseNumber location hqLocation materialType primaryMaterial status complianceStatus complianceLabel leadManagerName secureEmail')
+      .populate('vendor', 'companyName vendorName licenseNumber location hqLocation materialType primaryMaterial status complianceStatus complianceLabel leadManagerName secureEmail brandLogoUrl')
+      .populate('operator', 'fullName jobTitle email role')
       .populate({
         path: 'lastMessage',
         populate: {
@@ -63,7 +64,11 @@ export const getConversationById = async (req, res, next) => {
     }
 
     // Scoping authorization check
-    if (conversation.operator.toString() !== userId) {
+    const isAuthorized = isVendor
+      ? conversation.vendor?._id?.toString() === req.vendorId?.toString()
+      : conversation.operator?._id?.toString() === userId;
+
+    if (!isAuthorized) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden: You are not authorized to view this conversation',

@@ -1,4 +1,4 @@
-﻿import Lot from '../models/Lot.js';
+import Lot from '../models/Lot.js';
 import Vendor from '../models/Vendor.js';
 import Order from '../models/Order.js';
 import Review from '../models/Review.js';
@@ -433,7 +433,7 @@ export const placeLotOffer = async (req, res, next) => {
         });
       }
 
-      await Message.create({
+      const msgDoc = await Message.create({
         conversation: conversation._id,
         sender: operatorId,
         senderModel: 'User',
@@ -442,7 +442,9 @@ export const placeLotOffer = async (req, res, next) => {
         bidRef: bid._id,
       });
 
-      conversation.lastMessage = `New offer placed on Lot ${lot.lotId}`;
+      conversation.lastMessage = msgDoc._id;
+      conversation.lastMessageText = `New offer placed on Lot ${lot.lotId}`;
+      conversation.lastMessageType = 'bid_received';
       conversation.lastMessageAt = new Date();
       await conversation.save();
     }
@@ -496,9 +498,12 @@ export const startLotMessageThread = async (req, res, next) => {
       text,
     });
 
-    conversation.lastMessage = text;
+    conversation.lastMessage = message._id;
+    conversation.lastMessageText = text;
+    conversation.lastMessageType = 'text';
     conversation.lastMessageAt = new Date();
     await conversation.save();
+
 
     return res.status(200).json({
       success: true,
@@ -509,3 +514,207 @@ export const startLotMessageThread = async (req, res, next) => {
     next(error);
   }
 };
+
+/**
+ * @desc    Get all lots listed by the logged-in vendor
+ * @route   GET /api/lots/my-lots
+ * @access  Private (Vendor only)
+ */
+export const getMyLots = async (req, res, next) => {
+  try {
+    if (!req.vendorId) {
+      return res.status(403).json({
+        success: false,
+        message: 'No vendor profile associated with this account',
+      });
+    }
+
+    const { status, search } = req.query;
+    const query = { vendor: req.vendorId };
+
+    if (status && status !== 'all') {
+      query.status = status;
+    }
+
+    if (search) {
+      const searchRegex = new RegExp(search.trim(), 'i');
+      query.$or = [
+        { lotId: searchRegex },
+        { title: searchRegex },
+        { material: searchRegex },
+        { grade: searchRegex },
+      ];
+    }
+
+    const lots = await Lot.find(query).sort({ createdAt: -1 });
+
+    return res.status(200).json({
+      success: true,
+      count: lots.length,
+      lots,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Create a new inventory lot for the logged-in vendor
+ * @route   POST /api/lots
+ * @access  Private (Vendor only)
+ */
+export const createLot = async (req, res, next) => {
+  try {
+    if (!req.vendorId) {
+      return res.status(403).json({
+        success: false,
+        message: 'No vendor profile associated with this account',
+      });
+    }
+
+    const {
+      title,
+      material,
+      description,
+      pricePerKg,
+      quantity,
+      unit = 'MT',
+      leadPurity = 99.5,
+      grade = 'Grade A Industrial',
+      location,
+      packagingDetails,
+      shippingTerms,
+      complianceCertifications,
+      photos,
+      status = 'Available',
+    } = req.body;
+
+    const vendor = req.vendor || (await Vendor.findById(req.vendorId));
+    const loc = location || vendor?.location || vendor?.hqLocation || 'Default Yard';
+
+    // Auto-generate lot ID if not provided
+    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const generatedLotId = req.body.lotId || `#VN-${randomSuffix}`;
+
+    const numPrice = Number(pricePerKg);
+    const numQty = Number(quantity);
+
+    const lot = await Lot.create({
+      lotId: generatedLotId,
+      title: title || `${quantity} MT ${material}`,
+      material,
+      description: description || `Certified secondary scrap material lot.`,
+      vendor: req.vendorId,
+      photos: Array.isArray(photos) && photos.length > 0 ? photos : [
+        'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1000&q=80',
+      ],
+      pricePerKg: numPrice,
+      priceHistory: [{ date: new Date(), price: numPrice }],
+      quantity: numQty,
+      unit,
+      leadPurity: Number(leadPurity),
+      grade,
+      location: loc,
+      packagingDetails: Array.isArray(packagingDetails) && packagingDetails.length > 0
+        ? packagingDetails
+        : ['Shrink-wrapped pallets (approx 1 MT each)', 'Acid-drained and neutralised according to EPA guidelines'],
+      shippingTerms: shippingTerms || {
+        termType: 'Ex-Works (EXW)',
+        description: 'Buyer arranges freight and customs clearance.',
+        availablePickupDate: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000),
+      },
+      complianceCertifications: Array.isArray(complianceCertifications)
+        ? complianceCertifications
+        : (vendor?.complianceCertifications || ['ISO 14001']),
+      status,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: 'Lot listed successfully',
+      lot,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Update lot status or details
+ * @route   PATCH /api/lots/:id/status
+ * @access  Private (Vendor only)
+ */
+export const updateLotStatus = async (req, res, next) => {
+  try {
+    if (!req.vendorId) {
+      return res.status(403).json({
+        success: false,
+        message: 'No vendor profile associated with this account',
+      });
+    }
+
+    const { id } = req.params;
+    const { status, pricePerKg, quantity } = req.body;
+
+    const lot = await Lot.findOne({ _id: id, vendor: req.vendorId });
+    if (!lot) {
+      return res.status(404).json({
+        success: false,
+        message: 'Lot not found or you do not have permission to manage this lot',
+      });
+    }
+
+    if (status) lot.status = status;
+    if (pricePerKg !== undefined) {
+      const newPrice = Number(pricePerKg);
+      lot.priceChangePercentage = lot.pricePerKg ? Number((((newPrice - lot.pricePerKg) / lot.pricePerKg) * 100).toFixed(1)) : 0;
+      lot.pricePerKg = newPrice;
+      lot.priceHistory.push({ date: new Date(), price: newPrice });
+    }
+    if (quantity !== undefined) lot.quantity = Number(quantity);
+
+    await lot.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Lot updated successfully',
+      lot,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Delete a lot
+ * @route   DELETE /api/lots/:id
+ * @access  Private (Vendor only)
+ */
+export const deleteLot = async (req, res, next) => {
+  try {
+    if (!req.vendorId) {
+      return res.status(403).json({
+        success: false,
+        message: 'No vendor profile associated with this account',
+      });
+    }
+
+    const { id } = req.params;
+    const lot = await Lot.findOneAndDelete({ _id: id, vendor: req.vendorId });
+
+    if (!lot) {
+      return res.status(404).json({
+        success: false,
+        message: 'Lot not found or unauthorized to delete',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Lot removed successfully',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+

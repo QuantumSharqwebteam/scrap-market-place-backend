@@ -12,22 +12,21 @@ import { protect, authorize } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
-// All order routes require authenticated Operator
+// All order routes require authentication
 router.use(protect);
-router.use(authorize('operator'));
 
 router.route('/')
-  .get(getOrders)
-  .post(createOrder);
+  .get(authorize('operator', 'vendor'), getOrders)
+  .post(authorize('operator'), createOrder);
 
-router.get('/stats', getOrderStats);
-router.get('/export', exportOrdersCSV);
+router.get('/stats', authorize('operator', 'vendor'), getOrderStats);
+router.get('/export', authorize('operator', 'vendor'), exportOrdersCSV);
 
 router.route('/:id')
-  .get(getOrderById);
+  .get(authorize('operator', 'vendor'), getOrderById);
 
-router.patch('/:id/status', updateOrderStatus);
-router.post('/:id/upload-doc', uploadOrderDocument);
+router.patch('/:id/status', authorize('operator', 'vendor'), updateOrderStatus);
+router.post('/:id/upload-doc', authorize('operator', 'vendor'), uploadOrderDocument);
 
 export default router;
 

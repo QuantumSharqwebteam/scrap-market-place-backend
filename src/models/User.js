@@ -37,6 +37,12 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
     },
+    // Linked Vendor Record (for role: 'vendor')
+    vendor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Vendor',
+      default: null,
+    },
     // Security & 2FA Configuration
     twoFactorEnabled: {
       type: Boolean,
@@ -98,6 +104,7 @@ userSchema.methods.toSafeObject = function () {
     jobTitle: this.jobTitle,
     email: this.email,
     role: this.role,
+    vendor: this.vendor,
     createdAt: this.createdAt,
     updatedAt: this.updatedAt,
   };

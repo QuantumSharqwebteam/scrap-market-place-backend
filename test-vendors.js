@@ -50,6 +50,16 @@ User.findById = (id) => {
   });
 };
 
+User.findByIdAndUpdate = async (id, update) => {
+  const u = mockUsers.find((user) => String(user._id) === String(id));
+  if (u) {
+    Object.assign(u, update);
+    return u;
+  }
+  return null;
+};
+
+
 // Mock Vendor Model
 Vendor.create = async (doc) => {
   const newVendor = {
@@ -91,6 +101,14 @@ Vendor.findById = (id) => {
     return v || null;
   });
 };
+
+Vendor.findOne = (query) => {
+  return createQuery(() => {
+    return mockVendors[0] || null;
+  });
+};
+
+
 
 Vendor.findByIdAndDelete = async (id) => {
   const idx = mockVendors.findIndex((vendor) => String(vendor._id) === String(id));
@@ -278,8 +296,9 @@ async function runVendorTests() {
       query: {},
     };
     const res = await runRoute(req, getVendors);
-    test('RBAC: Non-operator user blocked with 403', res.statusCode === 403);
+    test('RBAC: Non-operator user blocked with 403', res.statusCode === 403, JSON.stringify({ statusCode: res.statusCode, body: res.body }));
   }
+
 
   console.log('\n====================================================');
   console.log(`📊 Final Results: ${passed} Passed, ${failed} Failed`);

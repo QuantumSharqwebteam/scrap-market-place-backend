@@ -358,20 +358,22 @@ const seedInitialOrdersForOperator = async (operatorId) => {
  */
 export const getOrders = async (req, res, next) => {
   try {
-    const { status, search, sort } = req.query;
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
 
-    // Check if operator has any orders yet; if not and not in test environment, auto-seed
-    if (process.env.NODE_ENV !== 'test') {
+    // Auto-seed initial orders for new operators in dev mode
+    if (!isVendor && process.env.NODE_ENV !== 'test') {
       const existingCount = await Order.countDocuments({ operator: req.user._id });
       if (existingCount === 0) {
         await seedInitialOrdersForOperator(req.user._id);
       }
     }
 
-    // Multi-tenant scope to current Operator
-    const query = { operator: req.user._id };
+    // Multi-tenant scope: Operator sees their orders, Vendor sees their fulfilled orders
+    const query = isVendor ? { vendor: req.vendorId } : { operator: req.user._id };
+    const { status, search, sort } = req.query || {};
 
     // Status Tab Filtering
+
     if (status && status !== 'all' && status !== 'ALL ORDERS') {
       const normalizedStatus = status.toLowerCase();
       if (normalizedStatus === 'in-transit' || normalizedStatus === 'on the way' || normalizedStatus === 'ontheway') {
@@ -405,7 +407,8 @@ export const getOrders = async (req, res, next) => {
     }
 
     let orders = await Order.find(query)
-      .populate('vendor', 'companyName vendorName location hqLocation materialType primaryMaterial complianceStatus complianceLabel leadManagerName secureEmail')
+      .populate('vendor', 'companyName vendorName location hqLocation materialType primaryMaterial complianceStatus complianceLabel leadManagerName secureEmail brandLogoUrl')
+      .populate('operator', 'fullName jobTitle email')
       .sort(sortOptions)
       .lean();
 
@@ -442,17 +445,18 @@ export const getOrders = async (req, res, next) => {
  */
 export const getOrderStats = async (req, res, next) => {
   try {
-    const operatorId = req.user._id;
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
 
-    // Check if operator has any orders yet; if not and not in test environment, auto-seed
-    if (process.env.NODE_ENV !== 'test') {
-      const existingCount = await Order.countDocuments({ operator: operatorId });
+    // Auto-seed for new operators in dev mode
+    if (!isVendor && process.env.NODE_ENV !== 'test') {
+      const existingCount = await Order.countDocuments({ operator: req.user._id });
       if (existingCount === 0) {
-        await seedInitialOrdersForOperator(operatorId);
+        await seedInitialOrdersForOperator(req.user._id);
       }
     }
 
-    const allOrders = await Order.find({ operator: operatorId }).lean();
+    const query = isVendor ? { vendor: req.vendorId } : { operator: req.user._id };
+    const allOrders = await Order.find(query).lean();
 
     let activeShipments = 0; // 'On the Way'
     let pendingVerification = 0; // 'Awaiting Docs'
@@ -638,12 +642,12 @@ export const createOrder = async (req, res, next) => {
 export const getOrderById = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
 
-    const order = await Order.findOne({
-      _id: id,
-      operator: req.user._id,
-    })
+    const order = await Order.findOne(query)
       .populate('vendor')
+      .populate('operator', 'fullName jobTitle email')
       .populate('bid')
       .lean();
 
@@ -663,7 +667,7 @@ export const getOrderById = async (req, res, next) => {
 /**
  * @desc    Update order status and add tracking timeline entry
  * @route   PATCH /api/orders/:id/status
- * @access  Private (Operator)
+ * @access  Private (Operator or Vendor)
  */
 export const updateOrderStatus = async (req, res, next) => {
   try {
@@ -677,10 +681,10 @@ export const updateOrderStatus = async (req, res, next) => {
       });
     }
 
-    const order = await Order.findOne({
-      _id: id,
-      operator: req.user._id,
-    });
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
+
+    const order = await Order.findOne(query);
 
     if (!order) {
       return res.status(404).json({ message: 'Order not found' });
@@ -693,14 +697,17 @@ export const updateOrderStatus = async (req, res, next) => {
 
     order.trackingHistory.push({
       status,
-      note: note || `Status updated to ${status}`,
-      location: location || 'Transit Checkpoint',
+      note: note || `Status updated to ${status} by ${req.user.fullName || req.user.role}`,
+      location: location || (isVendor ? 'Vendor Dispatch Hub' : 'Transit Checkpoint'),
       timestamp: new Date(),
     });
 
     await order.save();
 
-    const updatedOrder = await Order.findById(order._id).populate('vendor').lean();
+    const updatedOrder = await Order.findById(order._id)
+      .populate('vendor')
+      .populate('operator', 'fullName jobTitle email')
+      .lean();
 
     res.status(200).json({
       success: true,
@@ -713,9 +720,9 @@ export const updateOrderStatus = async (req, res, next) => {
 };
 
 /**
- * @desc    Attach an uploaded document/manifest to an order (e.g. from Awaiting Docs)
+ * @desc    Attach an uploaded document/manifest to an order
  * @route   POST /api/orders/:id/upload-doc
- * @access  Private (Operator)
+ * @access  Private (Operator or Vendor)
  */
 export const uploadOrderDocument = async (req, res, next) => {
   try {
@@ -726,10 +733,10 @@ export const uploadOrderDocument = async (req, res, next) => {
       return res.status(400).json({ message: 'Document URL is required' });
     }
 
-    const order = await Order.findOne({
-      _id: id,
-      operator: req.user._id,
-    });
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
+
+    const order = await Order.findOne(query);
 
     if (!order) {
       return res.status(404).json({ message: 'Order not found' });
@@ -739,7 +746,6 @@ export const uploadOrderDocument = async (req, res, next) => {
       order.manifestDocUrl = documentUrl.trim();
     } else {
       order.uploadedDocUrl = documentUrl.trim();
-      // If order was awaiting docs, transition to processing
       if (order.status === 'Awaiting Docs') {
         order.status = 'Processing';
       }
@@ -747,14 +753,17 @@ export const uploadOrderDocument = async (req, res, next) => {
 
     order.trackingHistory.push({
       status: order.status,
-      note: `Document (${docType}) uploaded and verified`,
-      location: 'Central Compliance Desk',
+      note: `Document (${docType}) attached by ${req.user.fullName || req.user.role}`,
+      location: isVendor ? 'Vendor Logistics Desk' : 'Central Compliance Desk',
       timestamp: new Date(),
     });
 
     await order.save();
 
-    const updatedOrder = await Order.findById(order._id).populate('vendor').lean();
+    const updatedOrder = await Order.findById(order._id)
+      .populate('vendor')
+      .populate('operator', 'fullName jobTitle email')
+      .lean();
 
     res.status(200).json({
       success: true,
@@ -769,12 +778,13 @@ export const uploadOrderDocument = async (req, res, next) => {
 /**
  * @desc    Export orders to CSV format
  * @route   GET /api/orders/export
- * @access  Private (Operator)
+ * @access  Private (Operator or Vendor)
  */
 export const exportOrdersCSV = async (req, res, next) => {
   try {
     const { status, search } = req.query;
-    const query = { operator: req.user._id };
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { vendor: req.vendorId } : { operator: req.user._id };
 
     if (status && status !== 'all' && status !== 'ALL ORDERS') {
       const normalizedStatus = status.toLowerCase();
@@ -791,6 +801,7 @@ export const exportOrdersCSV = async (req, res, next) => {
 
     let orders = await Order.find(query)
       .populate('vendor', 'companyName vendorName location')
+      .populate('operator', 'fullName jobTitle email')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -804,7 +815,6 @@ export const exportOrdersCSV = async (req, res, next) => {
       );
     }
 
-    // Construct CSV header and rows
     const headers = ['Order ID', 'Vendor', 'Commodity', 'Quantity (MT)', 'Status', 'Expected Date', 'Value (USD)', 'Created At'];
     const csvRows = [headers.join(',')];
 
