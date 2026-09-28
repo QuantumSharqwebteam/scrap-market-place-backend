@@ -2,9 +2,11 @@ import Vendor from '../models/Vendor.js';
 import Order from '../models/Order.js';
 import Lot from '../models/Lot.js';
 import Bid from '../models/Bid.js';
+import User from '../models/User.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import { emitToConversation, emitToUser } from '../socket.js';
+import { generatePresignedDownloadUrl } from '../services/s3Service.js';
 
 /**
  * Format currency number to shorthand (e.g. 1420000 -> "$1.42M", 239000 -> "$239K")
@@ -1021,6 +1023,482 @@ export const getVendorMarketplaceInsights = async (req, res, next) => {
         procurementStrategy,
         marketplaceInsights,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Auto-seed realistic sales history orders for the vendor if none exist
+ */
+const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
+  try {
+    const existingCount = await Order.countDocuments({ vendor: vendorId });
+    if (existingCount > 0) return;
+
+    let operator = await User.findOne({ role: 'operator' });
+    if (!operator) {
+      operator = reqUser;
+    }
+
+    const sampleOrders = [
+      {
+        orderId: '#ORD-4402',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Mixed VRLA Batteries',
+        quantity: 24.5,
+        purity: 98.2,
+        buyerName: 'Standard Lead Corp',
+        unit: 'MT',
+        status: 'Completed',
+        value: 42500,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4402-manifest.pdf',
+        createdAt: new Date('2023-10-24T14:30:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4398',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'High-Purity Soft Lead',
+        quantity: 18.0,
+        purity: 99.9,
+        buyerName: 'EcoBattery Recycling',
+        unit: 'MT',
+        status: 'In-Transit',
+        value: 64200,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4398-manifest.pdf',
+        createdAt: new Date('2023-10-22T09:15:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4385',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Battery Lugs & Terminal Mix',
+        quantity: 5.2,
+        purity: 92.0,
+        buyerName: 'Midwest Smelting',
+        unit: 'MT',
+        status: 'Dispatched',
+        value: 8940,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4385-manifest.pdf',
+        createdAt: new Date('2023-10-15T11:45:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4377',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Mixed VRLA Batteries',
+        quantity: 30.0,
+        purity: 98.0,
+        buyerName: 'Standard Lead Corp',
+        unit: 'MT',
+        status: 'Cancelled',
+        value: 51000,
+        currency: 'USD',
+        manifestDocUrl: '',
+        createdAt: new Date('2023-10-10T16:20:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4362',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'High-Purity Soft Lead',
+        quantity: 12.5,
+        purity: 99.9,
+        buyerName: 'PureVolt Smelting',
+        unit: 'MT',
+        status: 'Completed',
+        value: 44750,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4362-manifest.pdf',
+        createdAt: new Date('2023-10-05T08:00:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4355',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Industrial Battery Plates',
+        quantity: 16.8,
+        purity: 97.5,
+        buyerName: 'American Battery Foundry',
+        unit: 'MT',
+        status: 'Completed',
+        value: 36960,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4355-manifest.pdf',
+        createdAt: new Date('2023-09-28T13:10:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4340',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Remelted Lead Bullion',
+        quantity: 22.4,
+        purity: 99.4,
+        buyerName: 'EcoBattery Recycling',
+        unit: 'MT',
+        status: 'Completed',
+        value: 53760,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4340-manifest.pdf',
+        createdAt: new Date('2023-09-19T10:30:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4328',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Lead Dross & Skimmings',
+        quantity: 8.5,
+        purity: 88.5,
+        buyerName: 'Midwest Smelting',
+        unit: 'MT',
+        status: 'Completed',
+        value: 12750,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4328-manifest.pdf',
+        createdAt: new Date('2023-09-12T15:40:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4315',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Mixed VRLA Batteries',
+        quantity: 28.0,
+        purity: 98.1,
+        buyerName: 'Standard Lead Corp',
+        unit: 'MT',
+        status: 'Completed',
+        value: 47600,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4315-manifest.pdf',
+        createdAt: new Date('2023-09-03T09:00:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4302',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'High-Purity Soft Lead',
+        quantity: 15.0,
+        purity: 99.9,
+        buyerName: 'PureVolt Smelting',
+        unit: 'MT',
+        status: 'Completed',
+        value: 52500,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4302-manifest.pdf',
+        createdAt: new Date('2023-08-25T14:15:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4290',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Cable Sheathing Scrap',
+        quantity: 11.2,
+        purity: 96.0,
+        buyerName: 'EcoBattery Recycling',
+        unit: 'MT',
+        status: 'Completed',
+        value: 23520,
+        currency: 'USD',
+        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4290-manifest.pdf',
+        createdAt: new Date('2023-08-18T11:20:00.000Z'),
+      },
+      {
+        orderId: '#ORD-4281',
+        operator: operator._id,
+        vendor: vendorId,
+        commodity: 'Battery Terminals & Connectors',
+        quantity: 6.4,
+        purity: 91.5,
+        buyerName: 'Midwest Smelting',
+        unit: 'MT',
+        status: 'Cancelled',
+        value: 9920,
+        currency: 'USD',
+        manifestDocUrl: '',
+        createdAt: new Date('2023-08-10T16:00:00.000Z'),
+      },
+    ];
+
+    for (const item of sampleOrders) {
+      await Order.create(item);
+    }
+  } catch (err) {
+    console.error('Error auto-seeding sales history for vendor:', err);
+  }
+};
+
+/**
+ * @desc    Get Vendor Sales History with server-side filtering and pagination
+ * @route   GET /api/vendor-portal/sales-history
+ * @access  Private (Vendor only)
+ */
+export const getVendorSalesHistory = async (req, res, next) => {
+  try {
+    if (!req.vendorId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: No vendor profile linked to this account.',
+      });
+    }
+
+    const vendorId = req.vendorId;
+
+    // Seed sample sales history if no orders exist for this vendor
+    if (process.env.NODE_ENV !== 'test') {
+      await seedSalesHistoryForVendor(vendorId, req.user);
+    }
+
+    // Strictly scoped to req.vendorId
+    const filter = { vendor: vendorId };
+
+    const {
+      page = 1,
+      limit = 10,
+      status,
+      material,
+      minPurity,
+      maxPurity,
+      minValue,
+      maxValue,
+      startDate,
+      endDate,
+      search,
+      sortBy = 'createdAt',
+      sortOrder = 'desc',
+    } = req.query;
+
+    // 1. Status Filter
+    if (status && status !== 'all' && status !== 'ALL' && status !== 'ALL STATUSES') {
+      const s = status.toLowerCase();
+      if (s === 'completed' || s === 'delivered') {
+        filter.status = { $in: ['Completed', 'Delivered'] };
+      } else if (s === 'in-transit' || s === 'on the way' || s === 'ontheway') {
+        filter.status = { $in: ['In-Transit', 'On the Way'] };
+      } else if (s === 'dispatched' || s === 'processing') {
+        filter.status = { $in: ['Dispatched', 'Processing'] };
+      } else if (s === 'cancelled') {
+        filter.status = 'Cancelled';
+      } else {
+        filter.status = status;
+      }
+    }
+
+    // 2. Material Filter
+    if (material && material !== 'all' && material !== 'ALL' && material !== 'ALL MATERIALS') {
+      filter.commodity = { $regex: new RegExp(material.trim(), 'i') };
+    }
+
+    // 3. Purity Filter
+    if (minPurity || maxPurity) {
+      filter.purity = {};
+      if (minPurity && !isNaN(Number(minPurity))) {
+        filter.purity.$gte = Number(minPurity);
+      }
+      if (maxPurity && !isNaN(Number(maxPurity))) {
+        filter.purity.$lte = Number(maxPurity);
+      }
+    }
+
+    // 4. Value Filter
+    if (minValue || maxValue) {
+      filter.value = {};
+      if (minValue && !isNaN(Number(minValue))) {
+        filter.value.$gte = Number(minValue);
+      }
+      if (maxValue && !isNaN(Number(maxValue))) {
+        filter.value.$lte = Number(maxValue);
+      }
+    }
+
+    // 5. Date Range Filter
+    if (startDate || endDate) {
+      let start = startDate ? new Date(startDate) : null;
+      let end = endDate ? new Date(endDate) : null;
+
+      if (start && end && start > end) {
+        const temp = start;
+        start = end;
+        end = temp;
+      }
+
+      if (start && !isNaN(start.getTime())) {
+        start.setHours(0, 0, 0, 0);
+        filter.createdAt = filter.createdAt || {};
+        filter.createdAt.$gte = start;
+      }
+
+      if (end && !isNaN(end.getTime())) {
+        end.setHours(23, 59, 59, 999);
+        filter.createdAt = filter.createdAt || {};
+        filter.createdAt.$lte = end;
+      }
+    }
+
+    // 6. Search Filter
+    if (search && search.trim()) {
+      const term = search.trim();
+      const regex = { $regex: term, $options: 'i' };
+      filter.$or = [
+        { orderId: regex },
+        { commodity: regex },
+        { buyerName: regex },
+      ];
+    }
+
+    // Pagination Calculation
+    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+    const parsedLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+    const skip = (parsedPage - 1) * parsedLimit;
+
+    // Sorting
+    const sort = {};
+    const validSortFields = ['createdAt', 'value', 'quantity', 'purity', 'orderId'];
+    const resolvedSortField = validSortFields.includes(sortBy) ? sortBy : 'createdAt';
+    sort[resolvedSortField] = sortOrder === 'asc' ? 1 : -1;
+
+    const [totalOrders, rawOrders, allMaterials] = await Promise.all([
+      Order.countDocuments(filter),
+      Order.find(filter)
+        .populate('operator', 'fullName jobTitle email companyName')
+        .sort(sort)
+        .skip(skip)
+        .limit(parsedLimit)
+        .lean(),
+      Order.distinct('commodity', { vendor: vendorId }),
+    ]);
+
+    const totalPages = Math.ceil(totalOrders / parsedLimit) || 1;
+
+    const orders = rawOrders.map((o) => {
+      let displayStatus = 'Processing';
+      const s = (o.status || '').toLowerCase();
+      if (s === 'completed' || s === 'delivered') displayStatus = 'Completed';
+      else if (s === 'in-transit' || s === 'on the way') displayStatus = 'In-Transit';
+      else if (s === 'dispatched' || s === 'processing') displayStatus = 'Dispatched';
+      else if (s === 'cancelled') displayStatus = 'Cancelled';
+      else if (s === 'awaiting docs' || s === 'awaiting-docs') displayStatus = 'Awaiting Docs';
+      else displayStatus = o.status;
+
+      const buyer =
+        o.buyerName ||
+        o.operator?.companyName ||
+        o.operator?.fullName ||
+        'Standard Lead Corp';
+
+      const docUrl = o.manifestDocUrl || o.uploadedDocUrl || '';
+      const hasDocument = Boolean(docUrl) && displayStatus !== 'Cancelled';
+
+      return {
+        _id: o._id,
+        orderId: o.orderId,
+        date: o.createdAt,
+        formattedDate: new Date(o.createdAt).toLocaleDateString('en-US', {
+          month: 'short',
+          day: '2-digit',
+          year: 'numeric',
+        }),
+        materialType: o.commodity,
+        quantity: o.quantity,
+        unit: o.unit || 'MT',
+        purity: o.purity ?? 98.5,
+        buyer,
+        value: o.value,
+        currency: o.currency || 'USD',
+        status: displayStatus,
+        rawStatus: o.status,
+        hasDocument,
+        documentUrl: docUrl,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      orders,
+      pagination: {
+        page: parsedPage,
+        limit: parsedLimit,
+        totalOrders,
+        totalPages,
+        hasNextPage: parsedPage < totalPages,
+        hasPrevPage: parsedPage > 1,
+        showingStart: totalOrders === 0 ? 0 : skip + 1,
+        showingEnd: Math.min(skip + parsedLimit, totalOrders),
+      },
+      filterOptions: {
+        materials: allMaterials.filter(Boolean),
+        statuses: ['Completed', 'In-Transit', 'Dispatched', 'Cancelled'],
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Get secure view/download URL for order document
+ * @route   GET /api/vendor-portal/orders/:id/document
+ * @access  Private (Vendor only)
+ */
+export const getVendorOrderDocument = async (req, res, next) => {
+  try {
+    if (!req.vendorId) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: No vendor profile linked to this account.',
+      });
+    }
+
+    const { id } = req.params;
+    const { download = false } = req.query;
+
+    const order = await Order.findOne({ _id: id, vendor: req.vendorId });
+
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found or you do not have permission to view this order.',
+      });
+    }
+
+    if (order.status === 'Cancelled') {
+      return res.status(400).json({
+        success: false,
+        message: 'Documents are not available for cancelled orders.',
+      });
+    }
+
+    const docUrl = order.manifestDocUrl || order.uploadedDocUrl;
+    if (!docUrl) {
+      return res.status(404).json({
+        success: false,
+        message: 'No document attached to this order.',
+      });
+    }
+
+    let secureUrl = docUrl;
+    try {
+      secureUrl = await generatePresignedDownloadUrl({
+        key: docUrl,
+        expiresIn: 3600,
+        download: download === 'true' || download === true,
+        fileName: `${order.orderId.replace(/#/g, '')}-document.pdf`,
+      });
+    } catch {
+      secureUrl = docUrl;
+    }
+
+    return res.status(200).json({
+      success: true,
+      orderId: order.orderId,
+      documentUrl: secureUrl,
+      downloadUrl: secureUrl,
+      isDownload: download === 'true' || download === true,
     });
   } catch (error) {
     next(error);

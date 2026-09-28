@@ -8,6 +8,8 @@ import {
   acceptVendorOrderRequest,
   rejectVendorOrderRequest,
   getVendorMarketplaceInsights,
+  getVendorSalesHistory,
+  getVendorOrderDocument,
 } from '../controllers/vendorPortalController.js';
 import {
   getVendorSettings,
@@ -41,6 +43,10 @@ router.get('/orders', requirePermission(PERMISSIONS.ORDERS_READ), getVendorOrder
 router.post('/orders/:id/accept', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), acceptVendorOrderRequest);
 router.post('/orders/:id/reject', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), rejectVendorOrderRequest);
 router.get('/insights', requirePermission(PERMISSIONS.ORDERS_READ), getVendorMarketplaceInsights);
+
+// Sales History & Order Document Endpoints (Vendor Scoped)
+router.get('/sales-history', authorize('vendor'), getVendorSalesHistory);
+router.get('/orders/:id/document', authorize('vendor'), getVendorOrderDocument);
 
 // Vendor Settings & Certifications Endpoints
 router.get('/settings', authorize('vendor'), getVendorSettings);

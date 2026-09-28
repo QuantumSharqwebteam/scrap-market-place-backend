@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 /**
@@ -133,5 +133,61 @@ export const uploadBufferToS3 = async ({
     key,
     bucket: bucketName,
   };
+};
+
+/**
+ * Generates a presigned GET URL for securely viewing or downloading an order document from S3.
+ * 
+ * @param {Object} options
+ * @param {string} options.key - S3 object key or public URL
+ * @param {number} [options.expiresIn=3600] - Expiration time in seconds (default 1 hour)
+ * @param {boolean} [options.download=false] - If true, sets Content-Disposition to attachment
+ * @param {string} [options.fileName='document.pdf'] - Suggested download file name
+ * @returns {Promise<string>} - Presigned GET URL
+ */
+export const generatePresignedDownloadUrl = async ({
+  key,
+  expiresIn = 3600,
+  download = false,
+  fileName = 'document.pdf',
+}) => {
+  if (!key) throw new Error('S3 object key is required');
+
+  // If the key is already a full URL, extract the S3 key
+  let resolvedKey = key;
+  if (key.startsWith('http://') || key.startsWith('https://')) {
+    try {
+      const url = new URL(key);
+      resolvedKey = url.pathname.replace(/^\/+/, '');
+    } catch {
+      resolvedKey = key;
+    }
+  }
+
+  const bucketName = process.env.AWS_BUCKET_NAME || 'scrap-market-place';
+
+  try {
+    const s3Client = getS3Client();
+    const commandParams = {
+      Bucket: bucketName,
+      Key: resolvedKey,
+    };
+
+    if (download) {
+      commandParams.ResponseContentDisposition = `attachment; filename="${fileName}"`;
+    } else {
+      commandParams.ResponseContentDisposition = 'inline';
+    }
+
+    const command = new GetObjectCommand(commandParams);
+    const presignedUrl = await getSignedUrl(s3Client, command, { expiresIn });
+    return presignedUrl;
+  } catch (err) {
+    if (process.env.NODE_ENV === 'test' || !process.env.AWS_ACCESS_KEY_ID) {
+      // In test mode or when credentials missing, return original key/URL
+      return key.startsWith('http') ? key : `https://${bucketName}.s3.amazonaws.com/${resolvedKey}`;
+    }
+    throw err;
+  }
 };
 

@@ -57,6 +57,17 @@ const orderSchema = new mongoose.Schema(
       required: [true, 'Quantity is required'],
       min: [0.01, 'Quantity must be greater than 0'],
     },
+    purity: {
+      type: Number,
+      default: 98.5,
+      min: [0, 'Purity must be between 0 and 100%'],
+      max: [100, 'Purity cannot exceed 100%'],
+    },
+    buyerName: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     unit: {
       type: String,
       default: 'MT',
@@ -65,8 +76,17 @@ const orderSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: {
-        values: ['On the Way', 'Delivered', 'Processing', 'Awaiting Docs'],
-        message: 'Status must be On the Way, Delivered, Processing, or Awaiting Docs',
+        values: [
+          'Completed',
+          'Delivered',
+          'In-Transit',
+          'On the Way',
+          'Dispatched',
+          'Processing',
+          'Cancelled',
+          'Awaiting Docs',
+        ],
+        message: 'Status must be Completed, Delivered, In-Transit, On the Way, Dispatched, Processing, Cancelled, or Awaiting Docs',
       },
       default: 'Processing',
       index: true,
