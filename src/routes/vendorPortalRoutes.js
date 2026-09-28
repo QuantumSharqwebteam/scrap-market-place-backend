@@ -22,6 +22,15 @@ import {
   updateAccountDetails,
 } from '../controllers/vendorSettingsController.js';
 import {
+  getListingOptions,
+  getVendorLocations,
+  getListingTemplates,
+  getActiveDraft,
+  saveDraft,
+  discardDraft,
+  publishListing,
+} from '../controllers/vendorListingController.js';
+import {
   uploadFacilityImagesMiddleware,
   uploadCertificationMiddleware,
 } from '../middleware/uploadMiddleware.js';
@@ -31,6 +40,15 @@ import { PERMISSIONS } from '../config/permissions.js';
 const router = express.Router();
 
 router.use(protect);
+
+// Vendor Listings & Draft Management Endpoints (Vendor Scoped)
+router.get('/listings/options', authorize('vendor'), getListingOptions);
+router.get('/listings/locations', authorize('vendor'), getVendorLocations);
+router.get('/listings/templates', authorize('vendor'), getListingTemplates);
+router.get('/listings/draft', authorize('vendor'), getActiveDraft);
+router.post('/listings/draft', authorize('vendor'), saveDraft);
+router.delete('/listings/draft/:id', authorize('vendor'), discardDraft);
+router.post('/listings/publish', authorize('vendor'), publishListing);
 
 // Vendor Overview & Approvals
 router.get('/overview', requirePermission(PERMISSIONS.ORDERS_READ), getVendorOverview);
