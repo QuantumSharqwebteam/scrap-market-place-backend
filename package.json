@@ -16,7 +16,9 @@
     "test:settings": "node test-settings.js",
     "test:rbac": "node test-rbac-permissions.js",
     "test:vendor-portal": "node test-vendor-portal.js",
-    "test:vendor-settings": "node test-vendor-settings.js"
+    "test:vendor-settings": "node test-vendor-settings.js",
+    "seed:deals": "node src/scripts/seedActiveDeals.js",
+    "seed:deals:clean": "node src/scripts/seedActiveDeals.js --clean"
   },
   "keywords": [
     "mern",
