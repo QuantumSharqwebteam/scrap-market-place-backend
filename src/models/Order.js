@@ -125,6 +125,36 @@ const orderSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    // Logistics Snapshot 5-Step Timeline Fields
+    purityVerifiedAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    pickupScheduledAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    pickupDate: {
+      type: Date,
+      default: null,
+    },
+    inTransitAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
+    currentLocation: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    deliveredAt: {
+      type: Date,
+      default: null,
+      index: true,
+    },
     trackingHistory: {
       type: [trackingEventSchema],
       default: [],

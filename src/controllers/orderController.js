@@ -1,5 +1,7 @@
 import Order from '../models/Order.js';
 import Vendor from '../models/Vendor.js';
+import User from '../models/User.js';
+import { emitToUser, getIO } from '../socket.js';
 
 /**
  * Auto-seed initial reference orders if the operator has no orders yet
@@ -845,4 +847,286 @@ export const exportOrdersCSV = async (req, res, next) => {
     next(error);
   }
 };
+
+/**
+ * Helper to emit real-time Socket.io updates to operator, vendor, and order room
+ */
+export const notifyOrderUpdated = async (order) => {
+  try {
+    const io = getIO();
+    if (!io || !order) return;
+
+    // 1. Emit to operator user room
+    if (order.operator) {
+      const operatorId = order.operator._id ? order.operator._id.toString() : order.operator.toString();
+      emitToUser(operatorId, 'order:statusUpdated', order);
+    }
+
+    // 2. Emit to vendor user room(s)
+    if (order.vendor) {
+      const vendorId = order.vendor._id ? order.vendor._id.toString() : order.vendor.toString();
+      const vendorUsers = await User.find({ vendor: vendorId }).select('_id');
+      for (const vUser of vendorUsers) {
+        emitToUser(vUser._id.toString(), 'order:statusUpdated', order);
+      }
+    }
+
+    // 3. Emit to order room
+    const orderIdStr = (order._id ? order._id.toString() : order.id) || order.orderId;
+    io.to(`order_${orderIdStr}`).emit('order:statusUpdated', order);
+  } catch (err) {
+    console.error('Socket emission error for order:statusUpdated:', err);
+  }
+};
+
+/**
+ * @desc    Step 2: Verify Purity of commodity from assay/lab analysis
+ * @route   POST /api/orders/:id/verify-purity
+ * @access  Private (Operator)
+ */
+export const verifyPurity = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+
+    // Role restriction: Only operators can verify purity from assay/lab analysis
+    if (isVendor) {
+      return res.status(403).json({
+        message: 'Only buyers/operators can verify material purity after inspecting lab analysis',
+      });
+    }
+
+    const order = await Order.findOne({ _id: id, operator: req.user._id });
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found or unauthorized' });
+    }
+
+    if (order.status === 'Cancelled') {
+      return res.status(400).json({ message: 'Cannot verify purity for a cancelled order' });
+    }
+
+    order.purityVerifiedAt = new Date();
+    order.trackingHistory.push({
+      status: 'Purity Verified',
+      note: `Material assay verified at ${order.purity || 98.5}% purity by ${req.user.fullName || 'Operator'}`,
+      location: 'Assay & Quality Laboratory',
+      timestamp: new Date(),
+    });
+
+    await order.save();
+
+    const updatedOrder = await Order.findById(order._id)
+      .populate('vendor')
+      .populate('operator', 'fullName jobTitle email')
+      .lean();
+
+    // Real-time socket emission
+    await notifyOrderUpdated(updatedOrder);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Lead purity verified successfully',
+      order: updatedOrder,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Step 3: Schedule Logistics Pickup
+ * @route   POST /api/orders/:id/schedule-pickup
+ * @access  Private (Operator or Vendor)
+ */
+export const schedulePickup = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { pickupDate } = req.body;
+
+    if (!pickupDate || isNaN(new Date(pickupDate).getTime())) {
+      return res.status(400).json({ message: 'A valid scheduled pickup date is required' });
+    }
+
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
+
+    const order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found or unauthorized' });
+    }
+
+    if (order.status === 'Cancelled') {
+      return res.status(400).json({ message: 'Cannot schedule pickup for a cancelled order' });
+    }
+
+    // Sequence check: Purity must be verified first
+    if (!order.purityVerifiedAt) {
+      return res.status(400).json({
+        message: 'Sequence Error: Purity verification must be completed before logistics pickup can be scheduled',
+      });
+    }
+
+    if (order.deliveredAt) {
+      return res.status(400).json({ message: 'Order has already been delivered' });
+    }
+
+    const parsedPickupDate = new Date(pickupDate);
+    order.pickupScheduledAt = new Date();
+    order.pickupDate = parsedPickupDate;
+
+    order.trackingHistory.push({
+      status: 'Pickup Scheduled',
+      note: `Freight pickup scheduled for ${parsedPickupDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`,
+      location: order.vendor?.location || 'Origin Supplier Facility',
+      timestamp: new Date(),
+    });
+
+    await order.save();
+
+    const updatedOrder = await Order.findById(order._id)
+      .populate('vendor')
+      .populate('operator', 'fullName jobTitle email')
+      .lean();
+
+    // Real-time socket emission
+    await notifyOrderUpdated(updatedOrder);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Logistics pickup scheduled successfully',
+      order: updatedOrder,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Step 4: Update Transit Location / Set In-Transit
+ * @route   POST /api/orders/:id/update-location
+ * @access  Private (Operator or Vendor)
+ */
+export const updateLocation = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { location } = req.body;
+
+    if (!location || !location.trim()) {
+      return res.status(400).json({ message: 'Location description is required' });
+    }
+
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
+
+    const order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found or unauthorized' });
+    }
+
+    if (order.status === 'Cancelled') {
+      return res.status(400).json({ message: 'Cannot update location for a cancelled order' });
+    }
+
+    // Sequence check: Pickup must be scheduled first
+    if (!order.pickupScheduledAt) {
+      return res.status(400).json({
+        message: 'Sequence Error: Pickup must be scheduled before transit location can be updated',
+      });
+    }
+
+    if (order.deliveredAt) {
+      return res.status(400).json({ message: 'Order has already been delivered' });
+    }
+
+    order.currentLocation = location.trim();
+    // Only set inTransitAt on the first location update; subsequent calls just update location
+    if (!order.inTransitAt) {
+      order.inTransitAt = new Date();
+    }
+    order.status = 'On the Way';
+
+    order.trackingHistory.push({
+      status: 'In-Transit Checkpoint',
+      note: `Shipment in transit: ${location.trim()}`,
+      location: location.trim(),
+      timestamp: new Date(),
+    });
+
+    await order.save();
+
+    const updatedOrder = await Order.findById(order._id)
+      .populate('vendor')
+      .populate('operator', 'fullName jobTitle email')
+      .lean();
+
+    // Real-time socket emission
+    await notifyOrderUpdated(updatedOrder);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Transit location updated successfully',
+      order: updatedOrder,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Step 5: Mark Order as Delivered
+ * @route   POST /api/orders/:id/mark-delivered
+ * @access  Private (Operator or Vendor)
+ */
+export const markDelivered = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
+
+    const order = await Order.findOne(query);
+    if (!order) {
+      return res.status(404).json({ message: 'Order not found or unauthorized' });
+    }
+
+    if (order.status === 'Cancelled') {
+      return res.status(400).json({ message: 'Cannot deliver a cancelled order' });
+    }
+
+    // Sequence check: Must be in-transit before delivery
+    if (!order.inTransitAt) {
+      return res.status(400).json({
+        message: 'Sequence Error: Order must be in transit before it can be marked as delivered',
+      });
+    }
+
+    order.deliveredAt = new Date();
+    order.status = 'Delivered';
+
+    order.trackingHistory.push({
+      status: 'Delivered',
+      note: `Shipment arrived and delivery confirmed at receiving facility by ${req.user.fullName || req.user.role}`,
+      location: 'Destination Receiving Dock',
+      timestamp: new Date(),
+    });
+
+    await order.save();
+
+    const updatedOrder = await Order.findById(order._id)
+      .populate('vendor')
+      .populate('operator', 'fullName jobTitle email')
+      .lean();
+
+    // Real-time socket emission
+    await notifyOrderUpdated(updatedOrder);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Order marked as delivered successfully',
+      order: updatedOrder,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 

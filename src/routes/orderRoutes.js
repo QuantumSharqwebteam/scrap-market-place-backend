@@ -7,6 +7,10 @@ import {
   updateOrderStatus,
   uploadOrderDocument,
   exportOrdersCSV,
+  verifyPurity,
+  schedulePickup,
+  updateLocation,
+  markDelivered,
 } from '../controllers/orderController.js';
 import { protect, requirePermission } from '../middleware/authMiddleware.js';
 import { PERMISSIONS } from '../config/permissions.js';
@@ -28,6 +32,12 @@ router.route('/:id')
 
 router.patch('/:id/status', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), updateOrderStatus);
 router.post('/:id/upload-doc', requirePermission(PERMISSIONS.ORDERS_UPLOAD_DOC), uploadOrderDocument);
+
+// Logistics Snapshot Timeline Endpoints
+router.post('/:id/verify-purity', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), verifyPurity);
+router.post('/:id/schedule-pickup', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), schedulePickup);
+router.post('/:id/update-location', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), updateLocation);
+router.post('/:id/mark-delivered', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), markDelivered);
 
 export default router;
 
