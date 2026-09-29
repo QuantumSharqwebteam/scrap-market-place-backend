@@ -1009,11 +1009,13 @@ export const schedulePickup = async (req, res, next) => {
 export const updateLocation = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { location } = req.body;
+    const rawLocation = req.body.location || req.body.currentLocation;
 
-    if (!location || !location.trim()) {
+    if (!rawLocation || !rawLocation.trim()) {
       return res.status(400).json({ message: 'Location description is required' });
     }
+
+    const location = rawLocation.trim();
 
     const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
     const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
