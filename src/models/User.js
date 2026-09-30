@@ -89,6 +89,11 @@ const userSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    // Marketplace lots saved by this user (bookmark toggle on listing cards)
+    bookmarkedLots: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Lot' }],
+      default: [],
+    },
     // Set when the organization owner revokes this member's access
     accessRevoked: {
       type: Boolean,

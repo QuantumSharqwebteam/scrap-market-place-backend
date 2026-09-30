@@ -5,7 +5,10 @@ import Review from '../models/Review.js';
 import Bid from '../models/Bid.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
-import { calculateSellerPerformance } from './vendorController.js';
+import ListingOption from '../models/ListingOption.js';
+import { uploadBufferToS3, deleteObjectFromS3 } from '../services/s3Service.js';
+import { LOT_PHOTO_TYPES, MAX_LOT_PHOTO_SIZE } from '../middleware/uploadMiddleware.js';
+import User from '../models/User.js';
 
 // Seed Initial Marketplace Lots if Database has none
 // Escape user-supplied text so it is matched literally inside a RegExp
@@ -66,6 +69,7 @@ export const seedLotsIfEmpty = async (operatorId) => {
         leadPurity: 99.97,
         grade: 'Grade A - Refined Secondary',
         location: vendor.location || 'Detroit, MI',
+        region: 'north_america',
         packagingDetails: [
           'Shrink-wrapped Euro pallets (approx. 1.0 MT per pallet)',
           'Acid-drained, triple-rinsed and neutralised according to EPA 40 CFR guidelines',
@@ -103,6 +107,7 @@ export const seedLotsIfEmpty = async (operatorId) => {
         leadPurity: 99.985,
         grade: 'Pure Soft Lead 99.985%',
         location: vendor.location || 'Detroit, MI',
+        region: 'north_america',
         packagingDetails: [
           'Strapped bundles of 40 ingots (1 MT per bundle)',
           'Wooden spacers with weatherproof vinyl covering',
@@ -136,6 +141,7 @@ export const seedLotsIfEmpty = async (operatorId) => {
         leadPurity: 97.8,
         grade: 'Standard Secondary Scrap',
         location: 'Gary, IN',
+        region: 'north_america',
         packagingDetails: ['Bulk lined Gaylord boxes on heavy pallets'],
         shippingTerms: {
           termType: 'Ex-Works (EXW)',
@@ -192,7 +198,7 @@ export const getLots = async (req, res, next) => {
     const operatorId = req.user?._id || req.user?.id;
     await seedLotsIfEmpty(operatorId);
 
-    const { search, material, status, sort } = req.query;
+    const { search, material, materials, region, purityGrade, minPrice, maxPrice, status, sort } = req.query;
 
     // Vendor drafts are never shown in the marketplace
     const visibleQuery = { isDraft: { $ne: true }, status: { $ne: 'draft' } };
@@ -202,9 +208,48 @@ export const getLots = async (req, res, next) => {
       query.status = status;
     }
 
-    // Category pills send an exact material value (from `categories` below)
-    if (material && material !== 'all') {
-      query.material = new RegExp(`^${escapeRegex(material.trim())}$`, 'i');
+    // Material filter: exact values (comma-separated list, or legacy single `material`)
+    const materialList = String(materials ?? (material && material !== 'all' ? material : ''))
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+    if (materialList.length) {
+      query.material = { $in: materialList.map((m) => new RegExp(`^${escapeRegex(m)}$`, 'i')) };
+    }
+
+    if (region && region !== 'all') {
+      query.region = String(region);
+    }
+
+    // Purity grade buckets are stored in the database (minimum purity %; 0 = any)
+    const purityOptions = await ListingOption.find({ category: 'purity_grade', isActive: true }).sort({
+      sortOrder: 1,
+      label: 1,
+    });
+    if (purityGrade && purityGrade !== 'all') {
+      const grade = purityOptions.find((o) => o.value === purityGrade);
+      if (!grade) {
+        return res.status(400).json({ success: false, message: 'Unknown purity grade filter' });
+      }
+      if (Number(grade.defaultPurity) > 0) {
+        query.leadPurity = { $gte: Number(grade.defaultPurity) };
+      }
+    }
+
+    // Price range (USD/kg)
+    const parsePrice = (value) => (value === undefined || value === '' ? null : Number(value));
+    const min = parsePrice(minPrice);
+    const max = parsePrice(maxPrice);
+    if ((min !== null && (Number.isNaN(min) || min < 0)) || (max !== null && (Number.isNaN(max) || max < 0))) {
+      return res.status(400).json({ success: false, message: 'Price range must be positive numbers' });
+    }
+    if (min !== null && max !== null && min > max) {
+      return res.status(400).json({ success: false, message: 'Minimum price cannot exceed maximum price' });
+    }
+    if (min !== null || max !== null) {
+      query.pricePerKg = {};
+      if (min !== null) query.pricePerKg.$gte = min;
+      if (max !== null) query.pricePerKg.$lte = max;
     }
 
     if (search && search.trim()) {
@@ -228,16 +273,54 @@ export const getLots = async (req, res, next) => {
       .populate('vendor', 'companyName vendorName location hqLocation complianceLabel complianceCertifications rating brandLogoUrl')
       .sort(sortOptions);
 
-    // Material categories currently listed in the marketplace (independent of active filters)
+    // This operator's own latest bid per lot (never other buyers' bids)
+    const latestBidByLot = {};
+    if (operatorId && lots.length) {
+      const bids = await Bid.find({ operator: operatorId, lot: { $in: lots.map((l) => l._id) } })
+        .sort({ createdAt: -1 })
+        .select('lot unitPricePerKg status createdAt');
+      for (const bid of bids) {
+        const key = String(bid.lot);
+        if (!latestBidByLot[key]) {
+          latestBidByLot[key] = {
+            unitPricePerKg: bid.unitPricePerKg,
+            status: bid.status,
+            createdAt: bid.createdAt,
+          };
+        }
+      }
+    }
+
+    const bookmarked = new Set((req.user?.bookmarkedLots || []).map(String));
+
+    const lotsWithUserData = lots.map((lot) => {
+      const data = typeof lot.toJSON === 'function' ? lot.toJSON() : { ...lot };
+      return {
+        ...data,
+        myLatestBid: latestBidByLot[String(lot._id)] || null,
+        isBookmarked: bookmarked.has(String(lot._id)),
+      };
+    });
+
+    // Filter options, all from the database (independent of active filters)
     const categories = (await Lot.distinct('material', visibleQuery))
       .filter((m) => typeof m === 'string' && m.trim())
       .sort((a, b) => a.localeCompare(b));
+    const regionOptions = await ListingOption.find({ category: 'region', isActive: true }).sort({
+      sortOrder: 1,
+      label: 1,
+    });
 
     return res.status(200).json({
       success: true,
-      count: lots.length,
-      lots,
+      count: lotsWithUserData.length,
+      lots: lotsWithUserData,
       categories,
+      filters: {
+        materials: categories,
+        regions: regionOptions.map((o) => ({ value: o.value, label: o.label })),
+        purityGrades: purityOptions.map((o) => ({ value: o.value, label: o.label, minPurity: o.defaultPurity })),
+      },
     });
   } catch (error) {
     next(error);
@@ -245,39 +328,141 @@ export const getLots = async (req, res, next) => {
 };
 
 /**
- * @desc    Get full lot details by ID with live seller metrics, reviews, and related lots
- * @route   GET /api/lots/:id
- * @access  Private (Authenticated)
+ * @desc    Toggle a bookmark on a marketplace lot for the current user
+ * @route   POST /api/lots/:id/bookmark
+ * @access  Private (lots:read)
  */
+export const toggleLotBookmark = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!/^[0-9a-fA-F]{24}$/.test(String(id))) {
+      return res.status(400).json({ success: false, message: 'Invalid lot ID' });
+    }
+
+    const lot = await Lot.findOne({ _id: id, isDraft: { $ne: true }, status: { $ne: 'draft' } });
+    if (!lot) {
+      return res.status(404).json({ success: false, message: 'Lot not found' });
+    }
+
+    const user = await User.findById(req.user._id).select('bookmarkedLots');
+    const current = (user.bookmarkedLots || []).map(String);
+    const bookmarked = !current.includes(String(lot._id));
+    user.bookmarkedLots = bookmarked
+      ? [...user.bookmarkedLots, lot._id]
+      : user.bookmarkedLots.filter((l) => String(l) !== String(lot._id));
+    await user.save();
+
+    return res.status(200).json({ success: true, bookmarked, lotId: lot._id });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_PHOTOS_PER_LOT = 12;
+const LOT_PHOTO_FOLDER = 'lot-photos';
+
+const isObjectId = (value) => /^[0-9a-fA-F]{24}$/.test(String(value));
+
+/**
+ * Percentage change of the current price vs the latest recorded price from at least
+ * 7 days ago (lot.priceHistory). Returns null when there is no such history.
+ */
+const computeWeeklyPriceChange = (lot) => {
+  const current = Number(lot.pricePerKg);
+  if (!current || !Array.isArray(lot.priceHistory)) return null;
+  const cutoff = Date.now() - 7 * DAY_MS;
+  const baseline = lot.priceHistory
+    .filter((p) => p?.date && new Date(p.date).getTime() <= cutoff && Number(p.price) > 0)
+    .sort((a, b) => new Date(b.date) - new Date(a.date))[0];
+  if (!baseline) return null;
+  const percent = ((current - Number(baseline.price)) / Number(baseline.price)) * 100;
+  return { percent: Number(percent.toFixed(1)), comparedTo: baseline.date };
+};
+
+/**
+ * Estimated total value = quantity (converted to kg) x price per kg.
+ * Returns null for units that cannot be converted.
+ */
+const computeEstimatedTotalValue = (lot) => {
+  const qty = Number(lot.quantity);
+  const price = Number(lot.pricePerKg);
+  if (!qty || !price) return null;
+  const unit = String(lot.unit || '').trim().toLowerCase();
+  const kgPerUnit = unit === 'mt' || unit === 't' || unit === 'tonnes' ? 1000 : unit === 'kg' ? 1 : null;
+  return kgPerUnit ? Number((qty * kgPerUnit * price).toFixed(2)) : null;
+};
+
+/**
+ * Average time (minutes) between an operator message and the vendor's next reply,
+ * across this vendor's conversations. Returns null when there are no replies yet.
+ */
+const computeAvgResponseMinutes = async (vendorId) => {
+  const conversations = await Conversation.find({ vendor: vendorId }).select('_id');
+  if (!conversations.length) return null;
+
+  const messages = await Message.find({ conversation: { $in: conversations.map((c) => c._id) } })
+    .sort({ createdAt: 1 })
+    .select('conversation senderRole createdAt');
+
+  const pendingSince = {};
+  const gaps = [];
+  for (const msg of messages) {
+    const key = String(msg.conversation);
+    if (msg.senderRole === 'operator') {
+      if (!pendingSince[key]) pendingSince[key] = new Date(msg.createdAt);
+    } else if (msg.senderRole === 'vendor' && pendingSince[key]) {
+      gaps.push(new Date(msg.createdAt) - pendingSince[key]);
+      delete pendingSince[key];
+    }
+  }
+  if (!gaps.length) return null;
+  return Math.round(gaps.reduce((sum, g) => sum + g, 0) / gaps.length / 60000);
+};
+
+/**
+ * Attach catalog details (label / description stored in ListingOption, category
+ * "certification") to the lot's certification names. Unknown certifications are
+ * returned with their name only.
+ */
+const describeCertifications = async (names = []) => {
+  const list = names.filter((n) => typeof n === 'string' && n.trim());
+  if (!list.length) return [];
+  const catalog = await ListingOption.find({ category: 'certification', isActive: true });
+  const normalise = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+  return list.map((name) => {
+    const match = catalog.find((c) => [c.value, c.label].some((v) => normalise(v) === normalise(name)));
+    return {
+      name,
+      label: match?.label || name,
+      description: match?.description || '',
+    };
+  });
+};
+
 export const getLotById = async (req, res, next) => {
   try {
     const operatorId = req.user?._id || req.user?.id;
     await seedLotsIfEmpty(operatorId);
 
     const { id } = req.params;
-    let lot;
+    let lot = null;
 
-    if (id.startsWith('#') || id.startsWith('LOT') || id.startsWith('AX')) {
-      lot = await Lot.findOne({ lotId: new RegExp(`^${id.replace('#', '')}`, 'i') }).populate('vendor');
-    } else {
+    if (isObjectId(id)) {
       lot = await Lot.findById(id).populate('vendor');
     }
-
     if (!lot) {
-      // Fallback: look for lotId
-      lot = await Lot.findOne({ lotId: id }).populate('vendor');
+      // Look up by public lot ID, with or without the leading "#"
+      const bare = String(id).trim().replace(/^#/, '');
+      if (bare) {
+        lot = await Lot.findOne({ lotId: new RegExp(`^#?${escapeRegex(bare)}$`, 'i') }).populate('vendor');
+      }
     }
 
-    if (!lot) {
-      // Fallback: pick first available lot
-      lot = await Lot.findOne().populate('vendor');
-    }
-
-    if (!lot) {
-      return res.status(404).json({
-        success: false,
-        message: 'Lot not found',
-      });
+    // Drafts are only visible to the vendor who owns them
+    const isOwner = lot && req.vendorId && String(lot.vendor?._id || lot.vendor) === String(req.vendorId);
+    if (!lot || ((lot.isDraft || lot.status === 'draft') && !isOwner)) {
+      return res.status(404).json({ success: false, message: 'Lot not found' });
     }
 
     // Increment view count
@@ -287,80 +472,86 @@ export const getLotById = async (req, res, next) => {
     const vendor = lot.vendor;
     const vendorId = vendor?._id || vendor?.id;
 
-    // 1. Calculate dynamic Seller Performance
-    let sellerPerformance = {
-      sellerRating: 4.92,
-      ratingFormatted: '4.92',
-      totalOrders: 0,
-      deliveredCount: 0,
-      certifiedOps: vendor?.complianceLabel || 'ISO 14001',
-    };
-
-    if (vendor && operatorId) {
-      sellerPerformance = await calculateSellerPerformance(vendor, operatorId);
-    }
-
-    // 2. Fetch real reviews for this vendor
-    const reviews = await Review.find({ vendor: vendorId }).sort({ createdAt: -1 });
+    // Reviews (real records only)
+    const reviews = vendorId ? await Review.find({ vendor: vendorId }).sort({ createdAt: -1 }) : [];
     const reviewCount = reviews.length;
-    let avgReviewRating = sellerPerformance.sellerRating || 4.92;
-    if (reviewCount > 0) {
-      const sum = reviews.reduce((acc, r) => acc + r.rating, 0);
-      avgReviewRating = Number((sum / reviewCount).toFixed(2));
-    }
+    const averageRating = reviewCount
+      ? Number((reviews.reduce((sum, r) => sum + r.rating, 0) / reviewCount).toFixed(2))
+      : null;
 
-    // 3. Compute Success Rate (% delivered orders) & Member Since
-    let successRate = '98%';
+    // Success rate: share of this vendor's orders that were delivered
+    let successRate = null;
     let totalVendorOrders = 0;
     if (vendorId) {
-      const orders = await Order.find({ vendor: vendorId });
+      const orders = await Order.find({ vendor: vendorId }).select('status');
       totalVendorOrders = orders.length;
-      if (orders.length > 0) {
-        const delivered = orders.filter((o) => o.status === 'Delivered').length;
-        const rate = Math.round((delivered / orders.length) * 100);
-        successRate = `${rate}%`;
+      if (totalVendorOrders > 0) {
+        const delivered = orders.filter((o) => o.status === 'Delivered' || o.status === 'Completed').length;
+        successRate = Number(((delivered / totalVendorOrders) * 100).toFixed(1));
       }
     }
 
-    const memberSinceDate = vendor?.createdAt ? new Date(vendor.createdAt) : new Date(Date.now() - 365 * 24 * 3600 * 1000);
-    const memberSince = memberSinceDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+    const avgResponseMinutes = vendorId ? await computeAvgResponseMinutes(vendorId) : null;
 
-    // 4. Fetch Related Lots (other lots with same vendor or material)
-    const relatedLots = await Lot.find({
-      _id: { $ne: lot._id },
-    })
-      .populate('vendor', 'companyName vendorName location complianceLabel')
-      .limit(4);
+    // Can the current operator review this vendor? (requires a delivered order)
+    let canReview = false;
+    if (vendorId && operatorId && (req.user?.role || '').toLowerCase() === 'operator') {
+      canReview = Boolean(await Order.findOne({ vendor: vendorId, operator: operatorId, status: 'Delivered' }));
+    }
 
-    // 5. Build response object
+    // Similar lots: same material first, then the same vendor (never drafts)
+    const visible = { _id: { $ne: lot._id }, isDraft: { $ne: true }, status: { $ne: 'draft' } };
+    const relatedFields = 'lotId title material quantity unit pricePerKg photos status';
+    let relatedLots = lot.material
+      ? await Lot.find({ ...visible, material: lot.material }).select(relatedFields).limit(3)
+      : [];
+    if (relatedLots.length < 3 && vendorId) {
+      const extra = await Lot.find({
+        ...visible,
+        _id: { $nin: [lot._id, ...relatedLots.map((l) => l._id)] },
+        vendor: vendorId,
+      })
+        .select(relatedFields)
+        .limit(3 - relatedLots.length);
+      relatedLots = [...relatedLots, ...extra];
+    }
+
     const lotObj = lot.toObject ? lot.toObject() : lot;
+    const location = lot.pickupLocation || lot.location || '';
 
     return res.status(200).json({
       success: true,
-      lot: lotObj,
+      lot: {
+        ...lotObj,
+        priceChange: computeWeeklyPriceChange(lot),
+        estimatedTotalValue: computeEstimatedTotalValue(lot),
+        // Only the vendor who owns the lot may add or remove photos
+        canEditPhotos: Boolean(isOwner),
+        photoLimits: isOwner
+          ? { maxPhotos: MAX_PHOTOS_PER_LOT, maxFileBytes: MAX_LOT_PHOTO_SIZE, acceptedTypes: LOT_PHOTO_TYPES }
+          : undefined,
+        certifications: await describeCertifications(lot.complianceCertifications || []),
+      },
       sellerSummary: {
-        vendorId: vendor?._id,
-        sellerName: vendor?.companyName || vendor?.vendorName || 'Verified Industrial Seller',
-        sellerRating: avgReviewRating,
-        ratingFormatted: avgReviewRating.toFixed(2),
-        reviewCount: Math.max(reviewCount, 124), // display count
-        verifiedReviewsCount: reviewCount,
+        vendorId: vendorId || null,
+        sellerName: vendor?.companyName || vendor?.vendorName || null,
+        isVerified: vendor?.complianceStatus === 'compliant',
+        sellerRating: averageRating,
+        reviewCount,
         successRate,
-        avgResponseTime: '< 2 hrs',
-        memberSince,
-        certifiedOps: vendor?.complianceLabel || 'ISO 14001',
-        location: lot.location || vendor?.location || 'Detroit, MI',
-        locationMap: {
-          city: lot.location || 'Detroit, MI',
-          lat: 42.3314,
-          lng: -83.0458,
-          mapQueryUrl: `https://www.google.com/maps?q=${encodeURIComponent(lot.location || 'Detroit, MI')}&output=embed`,
-        },
+        totalOrders: totalVendorOrders,
+        avgResponseMinutes,
+        memberSince: vendor?.createdAt || null,
+        location,
+        mapQueryUrl: location
+          ? `https://www.google.com/maps?q=${encodeURIComponent(location)}&output=embed`
+          : null,
       },
       reviewsSummary: {
-        averageRating: avgReviewRating,
+        averageRating,
         totalReviews: reviewCount,
         reviews,
+        canReview,
       },
       relatedLots,
     });
@@ -731,3 +922,205 @@ export const deleteLot = async (req, res, next) => {
   }
 };
 
+
+// ---------------------------------------------------------------------------
+// Lot photos (owning vendor only)
+// ---------------------------------------------------------------------------
+
+const PHOTO_STORAGE_ENV = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION', 'AWS_BUCKET_NAME'];
+
+// Uploads fail loudly when storage is not configured (no silent fake URLs)
+const isPhotoStorageConfigured = () =>
+  process.env.NODE_ENV === 'test' || PHOTO_STORAGE_ENV.every((key) => process.env[key]?.trim());
+
+/**
+ * Identify an image by its file signature (the client-declared MIME type is not trusted).
+ * Returns { mime, ext } or null.
+ */
+const detectImageType = (buffer) => {
+  if (!Buffer.isBuffer(buffer)) return null;
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: 'jpg' };
+  }
+  if (
+    buffer.length >= 8 &&
+    buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return { mime: 'image/png', ext: 'png' };
+  }
+  if (buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+    return { mime: 'image/webp', ext: 'webp' };
+  }
+  return null;
+};
+
+// The identifier of a photo is the last path segment of its URL (unique: timestamp + random suffix)
+const photoIdFromUrl = (url = '') => {
+  try {
+    return decodeURIComponent(String(url).split('?')[0].split('/').pop() || '');
+  } catch {
+    return '';
+  }
+};
+
+// S3 key for photos we stored ourselves (never touches external/seeded image URLs)
+const ownedPhotoKey = (url = '') => {
+  const bucket = process.env.AWS_BUCKET_NAME?.trim();
+  if (!bucket) return null;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.hostname.startsWith(`${bucket}.s3.`)) return null;
+    const key = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+    return key.startsWith(`${LOT_PHOTO_FOLDER}/`) ? key : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Load a lot owned by the requesting vendor, or send the error response and return null.
+ */
+const findOwnedLot = async (req, res) => {
+  if (!req.vendorId) {
+    res.status(403).json({ success: false, message: 'Only the seller of a lot can manage its photos.' });
+    return null;
+  }
+  const { id } = req.params;
+  if (!isObjectId(id)) {
+    res.status(400).json({ success: false, message: 'Invalid lot ID' });
+    return null;
+  }
+  const lot = await Lot.findById(id);
+  if (!lot) {
+    res.status(404).json({ success: false, message: 'Lot not found' });
+    return null;
+  }
+  if (String(lot.vendor?._id || lot.vendor) !== String(req.vendorId)) {
+    res.status(403).json({ success: false, message: 'You can only manage photos on your own lots.' });
+    return null;
+  }
+  return lot;
+};
+
+const photoResponse = (lot) => ({
+  photos: lot.photos,
+  lot: typeof lot.toObject === 'function' ? lot.toObject() : lot,
+});
+
+/**
+ * @desc    Upload one or more photos to a lot (multipart field "photos")
+ * @route   POST /api/lots/:id/photos
+ * @access  Private (owning vendor)
+ */
+export const uploadLotPhotos = async (req, res, next) => {
+  try {
+    const lot = await findOwnedLot(req, res);
+    if (!lot) return;
+
+    const files = req.files || [];
+    if (files.length === 0) {
+      return res.status(400).json({ success: false, message: 'Please select at least one photo to upload.' });
+    }
+
+    const current = lot.photos?.length || 0;
+    if (current + files.length > MAX_PHOTOS_PER_LOT) {
+      return res.status(400).json({
+        success: false,
+        message: `A lot can have at most ${MAX_PHOTOS_PER_LOT} photos (it has ${current}).`,
+      });
+    }
+
+    // Validate real file contents before anything is stored
+    const detected = files.map((file) => detectImageType(file.buffer));
+    const badIndex = detected.findIndex((d) => !d);
+    if (badIndex !== -1) {
+      return res.status(400).json({
+        success: false,
+        message: `"${files[badIndex].originalname}" is not a valid JPG, PNG or WEBP image.`,
+      });
+    }
+
+    if (!isPhotoStorageConfigured()) {
+      return res.status(503).json({
+        success: false,
+        message: 'Photo storage is not configured on the server. Please contact an administrator.',
+      });
+    }
+
+    const uploadedUrls = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const result = await uploadBufferToS3({
+          buffer: files[i].buffer,
+          fileName: `photo.${detected[i].ext}`,
+          fileType: detected[i].mime,
+          folder: LOT_PHOTO_FOLDER,
+        });
+        uploadedUrls.push(result.fileUrl);
+      }
+    } catch (uploadError) {
+      console.error('[lot photos] upload failed:', uploadError.message);
+      // Don't leave partial uploads behind
+      await Promise.all(
+        uploadedUrls.map((url) => {
+          const key = ownedPhotoKey(url);
+          return key ? deleteObjectFromS3({ key }).catch(() => {}) : null;
+        })
+      );
+      return res.status(502).json({
+        success: false,
+        message: 'Uploading to photo storage failed. Please try again.',
+      });
+    }
+
+    lot.photos = [...(lot.photos || []), ...uploadedUrls];
+    await lot.save();
+
+    return res.status(200).json({
+      success: true,
+      message: `${uploadedUrls.length} photo${uploadedUrls.length === 1 ? '' : 's'} uploaded`,
+      uploadedCount: uploadedUrls.length,
+      ...photoResponse(lot),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Remove a photo from a lot
+ * @route   DELETE /api/lots/:id/photos/:photoId   (photoId = file name of the photo URL)
+ * @access  Private (owning vendor)
+ */
+export const deleteLotPhoto = async (req, res, next) => {
+  try {
+    const lot = await findOwnedLot(req, res);
+    if (!lot) return;
+
+    const { photoId } = req.params;
+    const index = (lot.photos || []).findIndex((url) => photoIdFromUrl(url) === photoId);
+    if (index === -1) {
+      return res.status(404).json({ success: false, message: 'Photo not found on this lot' });
+    }
+
+    const [removedUrl] = lot.photos.splice(index, 1);
+    lot.markModified?.('photos');
+    await lot.save();
+
+    // Best-effort removal of the stored file (only for photos we uploaded ourselves)
+    const key = ownedPhotoKey(removedUrl);
+    if (key && process.env.NODE_ENV !== 'test') {
+      deleteObjectFromS3({ key }).catch((err) =>
+        console.warn('[lot photos] could not delete stored file:', err.message)
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Photo removed',
+      ...photoResponse(lot),
+    });
+  } catch (error) {
+    next(error);
+  }
+};

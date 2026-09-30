@@ -1,5 +1,6 @@
 ﻿import jwt from 'jsonwebtoken';
 import {
+  toggleLotBookmark,
   getLots,
   getLotById,
   placeLotOffer,
@@ -17,6 +18,7 @@ import Bid from './src/models/Bid.js';
 import Conversation from './src/models/Conversation.js';
 import Message from './src/models/Message.js';
 import User from './src/models/User.js';
+import ListingOption from './src/models/ListingOption.js';
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test_jwt_secret_marketplace_2026';
@@ -129,12 +131,32 @@ Lot.find = (q = {}) => createQuery(() => {
 });
 Lot.findById = (id) => createQuery(() => mockLots.find((l) => String(l._id) === String(id)) || null);
 Lot.findOne = (q = {}) => createQuery(() => {
-  if (q.lotId) return mockLots.find((l) => l.lotId.toLowerCase().includes(String(q.lotId).toLowerCase())) || mockLots[0];
+  if (q.lotId instanceof RegExp) return mockLots.find((l) => q.lotId.test(l.lotId)) || null;
+  if (q.lotId) return mockLots.find((l) => l.lotId === q.lotId) || null;
   return mockLots[0] || null;
 });
 
+// Conversations / messages used for the vendor's average response time
+const mockDetailConversations = [{ _id: 'conv_rt_1', vendor: 'vnd_apex_001' }];
+const mockDetailMessages = [
+  { conversation: 'conv_rt_1', senderRole: 'operator', createdAt: new Date('2026-05-01T10:00:00Z') },
+  { conversation: 'conv_rt_1', senderRole: 'operator', createdAt: new Date('2026-05-01T10:05:00Z') },
+  { conversation: 'conv_rt_1', senderRole: 'vendor', createdAt: new Date('2026-05-01T10:20:00Z') },
+  { conversation: 'conv_rt_1', senderRole: 'operator', createdAt: new Date('2026-05-02T09:00:00Z') },
+  { conversation: 'conv_rt_1', senderRole: 'vendor', createdAt: new Date('2026-05-02T09:10:00Z') },
+];
+
 Vendor.findById = (id) => createQuery(() => mockVendors.find((v) => String(v._id) === String(id)) || null);
 Vendor.findOne = () => createQuery(() => mockVendors[0]);
+
+Conversation.find = (q = {}) =>
+  createQuery(() => mockDetailConversations.filter((c) => !q.vendor || String(c.vendor) === String(q.vendor)));
+Message.find = (q = {}) =>
+  createQuery(() =>
+    mockDetailMessages
+      .filter((m) => !q.conversation?.$in || q.conversation.$in.map(String).includes(String(m.conversation)))
+      .sort((a, b) => a.createdAt - b.createdAt)
+  );
 
 Order.find = (q = {}) => createQuery(() => mockOrders.filter((o) => {
   if (q.vendor && String(o.vendor) !== String(q.vendor)) return false;
@@ -154,6 +176,26 @@ Review.create = async (doc) => {
   mockReviews.push(r);
   return r;
 };
+
+// Filter options stored in the database
+const mockOptions = [
+  { category: 'region', value: 'north_america', label: 'North America', isActive: true, sortOrder: 1 },
+  { category: 'region', value: 'europe', label: 'Europe', isActive: true, sortOrder: 2 },
+  { category: 'purity_grade', value: 'pb_97', label: '97%+', defaultPurity: 97, isActive: true, sortOrder: 1 },
+  { category: 'purity_grade', value: 'smeltable', label: 'Smeltable', defaultPurity: 0, isActive: true, sortOrder: 2 },
+  { category: 'certification', value: 'ISO 14001', label: 'ISO 14001:2015', description: 'Environmental Management System', isActive: true },
+];
+ListingOption.find = (q = {}) =>
+  createQuery(() => mockOptions.filter((o) => (!q.category || o.category === q.category) && o.isActive));
+
+// Bid.find: supports { operator, lot: { $in } } used for "my latest bid"
+Bid.find = (q = {}) =>
+  createQuery(() =>
+    mockBids
+      .filter((b) => !q.operator || String(b.operator) === String(q.operator))
+      .filter((b) => !q.lot?.$in || q.lot.$in.map(String).includes(String(b.lot)))
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+  );
 
 Bid.create = async (doc) => {
   const b = { _id: `bid_${Date.now()}`, ...doc, createdAt: new Date() };
@@ -194,6 +236,82 @@ const runTests = async () => {
     'Lots List: Vendor drafts are excluded from the marketplace query'
   );
 
+  assert(
+    lotsRes.body?.filters?.regions?.length === 2 && lotsRes.body?.filters?.purityGrades?.length === 2,
+    'Lots List: Region and purity grade filter options come from the database'
+  );
+
+  // Filters build the expected query
+  const filterRes = createMockRes();
+  await getLots(
+    {
+      user: operatorUser,
+      query: { materials: 'Refined Soft Lead Ingots,Mixed VRLA', region: 'europe', purityGrade: 'pb_97', minPrice: '1.5', maxPrice: '2.5' },
+    },
+    filterRes,
+    () => { filterRes.statusCode = 500; }
+  );
+  assert(
+    filterRes.statusCode === 200 &&
+      lastLotQuery.material.$in.length === 2 &&
+      lastLotQuery.region === 'europe' &&
+      lastLotQuery.leadPurity.$gte === 97 &&
+      lastLotQuery.pricePerKg.$gte === 1.5 && lastLotQuery.pricePerKg.$lte === 2.5,
+    'Lots Filters: Materials, region, purity grade and price range applied to the query'
+  );
+
+  const smeltRes = createMockRes();
+  await getLots({ user: operatorUser, query: { purityGrade: 'smeltable' } }, smeltRes, () => {});
+  assert(smeltRes.statusCode === 200 && lastLotQuery.leadPurity === undefined, 'Lots Filters: "Smeltable" applies no minimum purity');
+
+  const badGradeRes = createMockRes();
+  await getLots({ user: operatorUser, query: { purityGrade: 'unobtainium' } }, badGradeRes, () => {});
+  assert(badGradeRes.statusCode === 400, 'Lots Filters: Unknown purity grade rejected with 400');
+
+  const badPriceRes = createMockRes();
+  await getLots({ user: operatorUser, query: { minPrice: '5', maxPrice: '2' } }, badPriceRes, () => {});
+  assert(badPriceRes.statusCode === 400, 'Lots Filters: Min price above max price rejected with 400');
+
+  // "Current bid" shows only this operator's own latest bid
+  const firstLot = mockLots[0];
+  mockBids.push(
+    { _id: 'b_old', operator: operatorUser._id, lot: firstLot._id, unitPricePerKg: 1.7, status: 'pending', createdAt: new Date('2026-01-01') },
+    { _id: 'b_new', operator: operatorUser._id, lot: firstLot._id, unitPricePerKg: 1.85, status: 'countered', createdAt: new Date('2026-02-01') },
+    { _id: 'b_other', operator: '67bcb0010000000000000999', lot: firstLot._id, unitPricePerKg: 9.99, status: 'pending', createdAt: new Date('2026-03-01') }
+  );
+  const bidRes = createMockRes();
+  await getLots({ user: operatorUser, query: {} }, bidRes, () => {});
+  const withBid = bidRes.body.lots.find((l) => String(l._id) === String(firstLot._id));
+  assert(
+    withBid?.myLatestBid?.unitPricePerKg === 1.85 && withBid.myLatestBid.status === 'countered',
+    "Lots List: myLatestBid is the operator's own most recent bid (other buyers' bids hidden)"
+  );
+  mockBids.splice(mockBids.findIndex((b) => b._id === 'b_old'), 3);
+
+  // Bookmark toggle persists on the user record
+  const bookmarkUser = { _id: operatorUser._id, bookmarkedLots: [], save: async function () { return this; } };
+  const originalUserFindById = User.findById;
+  User.findById = () => ({ select: () => Promise.resolve(bookmarkUser) });
+  const bmOn = createMockRes();
+  await toggleLotBookmark({ user: operatorUser, params: { id: '67bcb0010000000000000abc' } }, bmOn, (e) => e && console.error(e));
+  const bmOff = createMockRes();
+  await toggleLotBookmark({ user: operatorUser, params: { id: '67bcb0010000000000000abc' } }, bmOff, () => {});
+  const bmBad = createMockRes();
+  await toggleLotBookmark({ user: operatorUser, params: { id: 'not-an-id' } }, bmBad, () => {});
+  User.findById = originalUserFindById;
+  assert(
+    bmOn.body?.bookmarked === true && bmOff.body?.bookmarked === false && bookmarkUser.bookmarkedLots.length === 0 &&
+      bmBad.statusCode === 400,
+    'Bookmarks: Toggle on/off persists to the user and rejects invalid IDs'
+  );
+
+  const listWithBookmark = createMockRes();
+  await getLots({ user: { ...operatorUser, bookmarkedLots: [mockLots[0]._id] }, query: {} }, listWithBookmark, () => {});
+  assert(
+    listWithBookmark.body.lots.find((l) => String(l._id) === String(mockLots[0]._id))?.isBookmarked === true,
+    'Bookmarks: Lots list flags lots bookmarked by the current user'
+  );
+
   const specialRes = createMockRes();
   await getLots({ user: operatorUser, query: { search: 'Soft Lead (99.97%', material: 'Refined Soft Lead Ingots' } }, specialRes, (err) => {
     specialRes.statusCode = 500;
@@ -201,19 +319,97 @@ const runTests = async () => {
   const searchSource = lastLotQuery?.$or?.[0]?.lotId?.source || '';
   assert(
     specialRes.statusCode === 200 && searchSource.includes('\(') &&
-      lastLotQuery.material.source === '^Refined Soft Lead Ingots$',
+      lastLotQuery.material.$in[0].source === '^Refined Soft Lead Ingots$',
     'Lots List: Search text is escaped (no 500 on special characters) and category matches exactly'
   );
 
   // Test 2: GET /api/lots/:id (Full Lot Details + Seller Metrics)
   const lotDetailRes = createMockRes();
-  await getLotById({ params: { id: 'lot_9044' }, user: operatorUser }, lotDetailRes, (err) => {});
+  await getLotById({ params: { id: 'AX-9044' }, user: operatorUser }, lotDetailRes, (err) => err && console.error(err));
+  const certs = lotDetailRes.body?.lot?.certifications || [];
   assert(
     lotDetailRes.statusCode === 200 &&
     lotDetailRes.body?.lot?.lotId === '#AX-9044' &&
     lotDetailRes.body?.sellerSummary?.sellerName === 'Apex Recovery Co.' &&
-    lotDetailRes.body?.sellerSummary?.certifiedOps === 'ISO 14001',
-    'Lot Detail: Fetches full lot data, vendor details, and ISO certification badge'
+    certs.find((c) => c.name === 'ISO 14001')?.description === 'Environmental Management System',
+    'Lot Detail: Fetches full lot data, vendor details, and certification details from the catalog'
+  );
+
+  // Photo management is offered only to the vendor who owns the lot
+  const ownerDetailRes = createMockRes();
+  await getLotById(
+    { params: { id: 'AX-9044' }, user: { _id: 'u_vendor', role: 'vendor' }, vendorId: 'vnd_apex_001' },
+    ownerDetailRes,
+    () => {}
+  );
+  assert(
+    lotDetailRes.body.lot.canEditPhotos === false && lotDetailRes.body.lot.photoLimits === undefined,
+    'Lot Detail: Operators are not offered photo management'
+  );
+  assert(
+    ownerDetailRes.body.lot.canEditPhotos === true &&
+      ownerDetailRes.body.lot.photoLimits?.maxPhotos > 0 &&
+      ownerDetailRes.body.lot.photoLimits.acceptedTypes.includes('image/jpeg'),
+    'Lot Detail: Owning vendor receives canEditPhotos and the server-defined photo limits'
+  );
+
+  // No fabricated seller metrics: counts and rates come from real records
+  const summary = lotDetailRes.body?.sellerSummary || {};
+  assert(
+    summary.reviewCount === lotDetailRes.body.reviewsSummary.reviews.length &&
+      lotDetailRes.body.reviewsSummary.totalReviews === summary.reviewCount,
+    'Lot Detail: Review count is the real number of reviews (no padded display count)'
+  );
+  assert(
+    summary.avgResponseMinutes === 15,
+    'Lot Detail: Average response time calculated from real messages (20 and 10 min replies = 15 min)'
+  );
+
+  // Unknown lot IDs return 404 instead of silently showing another lot
+  const missingRes = createMockRes();
+  await getLotById({ params: { id: 'AX-0000' }, user: operatorUser }, missingRes, () => {});
+  assert(missingRes.statusCode === 404, 'Lot Detail: Unknown lot ID returns 404');
+
+  const trickyRes = createMockRes();
+  await getLotById({ params: { id: 'AX-(9044' }, user: operatorUser }, trickyRes, () => { trickyRes.statusCode = 500; });
+  assert(trickyRes.statusCode === 404, 'Lot Detail: Special characters in lot ID are escaped (404, not 500)');
+
+  // Drafts are hidden from everyone except the owning vendor
+  mockLots[0].isDraft = true;
+  const draftRes = createMockRes();
+  await getLotById({ params: { id: 'AX-9044' }, user: operatorUser }, draftRes, () => {});
+  const ownerRes = createMockRes();
+  await getLotById(
+    { params: { id: 'AX-9044' }, user: { _id: 'u_vendor', role: 'vendor' }, vendorId: 'vnd_apex_001' },
+    ownerRes,
+    () => {}
+  );
+  mockLots[0].isDraft = false;
+  assert(draftRes.statusCode === 404 && ownerRes.statusCode === 200, 'Lot Detail: Draft lots visible only to the owning vendor');
+
+  // Weekly price change and estimated total value are calculated, never defaulted
+  const originalHistory = mockLots[0].priceHistory;
+  const originalPrice = mockLots[0].pricePerKg;
+  mockLots[0].pricePerKg = 2.2;
+  mockLots[0].priceHistory = [
+    { date: new Date(Date.now() - 10 * 86400000), price: 2.0 },
+    { date: new Date(Date.now() - 2 * 86400000), price: 2.1 },
+  ];
+  const priceRes = createMockRes();
+  await getLotById({ params: { id: 'AX-9044' }, user: operatorUser }, priceRes, () => {});
+  mockLots[0].priceHistory = [];
+  const noHistRes = createMockRes();
+  await getLotById({ params: { id: 'AX-9044' }, user: operatorUser }, noHistRes, () => {});
+  mockLots[0].priceHistory = originalHistory;
+  mockLots[0].pricePerKg = originalPrice;
+  assert(
+    priceRes.body?.lot?.priceChange?.percent === 10 && noHistRes.body?.lot?.priceChange === null,
+    'Lot Detail: Weekly price change calculated from price history (null when no history)'
+  );
+  const detailLot = lotDetailRes.body.lot;
+  assert(
+    detailLot.estimatedTotalValue === Number((detailLot.quantity * 1000 * detailLot.pricePerKg).toFixed(2)),
+    'Lot Detail: Estimated total value = quantity (MT to kg) x price per kg'
   );
 
   // Test 3: POST /api/lots/:id/offers (Place Offer)

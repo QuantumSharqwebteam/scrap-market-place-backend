@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 /**
@@ -133,6 +133,24 @@ export const uploadBufferToS3 = async ({
     key,
     bucket: bucketName,
   };
+};
+
+/**
+ * Deletes an object from the configured S3 bucket.
+ * Throws if S3 is not configured or the request fails (callers decide how to handle it).
+ *
+ * @param {Object} options
+ * @param {string} options.key - S3 object key (e.g. 'lot-photos/1700000000-abc123-photo.jpg')
+ * @returns {Promise<void>}
+ */
+export const deleteObjectFromS3 = async ({ key }) => {
+  if (!key) throw new Error('S3 object key is required');
+  const bucketName = process.env.AWS_BUCKET_NAME;
+  if (!bucketName || !bucketName.trim()) {
+    throw new Error('AWS_BUCKET_NAME is not configured');
+  }
+  const s3Client = getS3Client();
+  await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName.trim(), Key: key }));
 };
 
 /**

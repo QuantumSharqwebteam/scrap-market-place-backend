@@ -83,12 +83,20 @@ export const getListingOptions = async (req, res, next) => {
         description: o.description,
       }));
 
+    const regions = allOptions
+      .filter((o) => o.category === 'region')
+      .map((o) => ({
+        value: o.value,
+        label: o.label,
+      }));
+
     return res.status(200).json({
       success: true,
       data: {
         materialTypes,
         packagingTypes,
         incoterms,
+        regions,
       },
     });
   } catch (error) {
@@ -236,7 +244,10 @@ export const saveDraft = async (req, res, next) => {
       draftStep = 1,
       title,
       description,
+      region,
     } = req.body;
+    // Region is validated on publish; drafts just keep what was chosen
+    const draftRegion = typeof region === 'string' ? region.trim() : undefined;
 
     const resolvedMaterial = materialType || 'Lead Batch';
     const resolvedTitle = title || `${quantityMT || 25} MT ${resolvedMaterial}`;
@@ -277,6 +288,7 @@ export const saveDraft = async (req, res, next) => {
       draft.packagingType = packagingType || draft.packagingType || 'Steel Strapped Bundles';
       draft.location = pickupLocation || draft.location || vendor.location || 'Detroit Facility';
       draft.pickupLocation = pickupLocation || draft.pickupLocation || vendor.location || 'Detroit Facility';
+      if (draftRegion !== undefined) draft.region = draftRegion;
       draft.certificationAccepted = Boolean(certificationAccepted);
       draft.draftStep = Number(draftStep) || 1;
       draft.isDraft = true;
@@ -323,6 +335,7 @@ export const saveDraft = async (req, res, next) => {
         packagingType: packagingType || 'Steel Strapped Bundles',
         location: pickupLocation || vendor.location || 'Detroit Facility',
         pickupLocation: pickupLocation || vendor.location || 'Detroit Facility',
+        region: draftRegion || '',
         certificationAccepted: Boolean(certificationAccepted),
         draftStep: Number(draftStep) || 1,
         isDraft: true,
@@ -408,6 +421,7 @@ export const publishListing = async (req, res, next) => {
       certificationAccepted,
       title,
       description,
+      region,
     } = req.body;
 
     const errors = {};
@@ -440,6 +454,14 @@ export const publishListing = async (req, res, next) => {
     const cleanLocation = (pickupLocation || '').trim();
     if (!cleanLocation) {
       errors.pickupLocation = 'Pickup location is required.';
+    }
+
+    // 5b. Region Validation (must be one of the regions stored in the database)
+    const cleanRegion = typeof region === 'string' ? region.trim() : '';
+    if (!cleanRegion) {
+      errors.region = 'Region is required.';
+    } else if (!(await ListingOption.findOne({ category: 'region', value: cleanRegion, isActive: true }))) {
+      errors.region = 'Please select a valid region.';
     }
 
     // 6. Availability Date Validation (not in the past)
@@ -515,6 +537,7 @@ export const publishListing = async (req, res, next) => {
       lot.packagingType = cleanPackaging;
       lot.location = cleanLocation;
       lot.pickupLocation = cleanLocation;
+      lot.region = cleanRegion;
       lot.availabilityDate = new Date(availabilityDate);
       lot.shippingTerms = {
         termType: cleanShipping,
@@ -554,6 +577,7 @@ export const publishListing = async (req, res, next) => {
         packagingType: cleanPackaging,
         location: cleanLocation,
         pickupLocation: cleanLocation,
+        region: cleanRegion,
         availabilityDate: new Date(availabilityDate),
         shippingTerms: {
           termType: cleanShipping,

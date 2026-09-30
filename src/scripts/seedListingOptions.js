@@ -162,6 +162,27 @@ const optionsData = [
   { category: 'rbac_module', value: 'financial_approval', label: 'Financial Appr.', sortOrder: 2 },
   { category: 'rbac_module', value: 'audit_trail', label: 'Audit Trail Logs', sortOrder: 3 },
   { category: 'rbac_module', value: 'inventory', label: 'Inventory Management', sortOrder: 4 },
+
+  // 8. Marketplace - Regions (vendors pick one when publishing a listing)
+  { category: 'region', value: 'north_america', label: 'North America', sortOrder: 1 },
+  { category: 'region', value: 'latin_america', label: 'Latin America', sortOrder: 2 },
+  { category: 'region', value: 'europe', label: 'Europe', sortOrder: 3 },
+  { category: 'region', value: 'middle_east_africa', label: 'Middle East & Africa', sortOrder: 4 },
+  { category: 'region', value: 'asia_pacific', label: 'Asia Pacific', sortOrder: 5 },
+
+  // 9. Marketplace - Lead purity grade filters (defaultPurity = minimum purity %, 0 = any)
+  { category: 'purity_grade', value: 'pb_99_9', label: '99.9%', defaultPurity: 99.9, sortOrder: 1 },
+  { category: 'purity_grade', value: 'pb_97', label: '97%+', defaultPurity: 97, sortOrder: 2 },
+  { category: 'purity_grade', value: 'pb_95', label: '95%+', defaultPurity: 95, sortOrder: 3 },
+  { category: 'purity_grade', value: 'smeltable', label: 'Smeltable', defaultPurity: 0, sortOrder: 4 },
+
+  // 10. Compliance certification catalog (label + description shown on lot pages)
+  { category: 'certification', value: 'ISO 14001', label: 'ISO 14001:2015', description: 'Environmental Management System', sortOrder: 1 },
+  { category: 'certification', value: 'ISO 9001', label: 'ISO 9001:2015', description: 'Quality Management System', sortOrder: 2 },
+  { category: 'certification', value: 'ISO 45001', label: 'ISO 45001:2018', description: 'Occupational Health & Safety', sortOrder: 3 },
+  { category: 'certification', value: 'R2v3', label: 'R2v3 Certified', description: 'Sustainable Electronics Recycling', sortOrder: 4 },
+  { category: 'certification', value: 'Hazmat Tier II', label: 'Hazmat Tier II', description: 'Safe Handling Verified', sortOrder: 5 },
+  { category: 'certification', value: 'EPA Compliant', label: 'EPA Compliant', description: 'US EPA hazardous waste regulations', sortOrder: 6 },
 ];
 
 async function seedListingOptions() {

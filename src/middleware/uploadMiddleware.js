@@ -60,6 +60,61 @@ const certificationDocUpload = multer({
   },
 });
 
+// Lot (listing) photos: JPEG / PNG / WEBP only. SVG is excluded because it can carry scripts
+// and these files are served publicly.
+export const LOT_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+export const MAX_LOT_PHOTO_SIZE = MAX_IMAGE_SIZE;
+export const MAX_LOT_PHOTOS_PER_UPLOAD = 6;
+const LOT_PHOTO_EXTS = /\.(jpg|jpeg|png|webp)$/i;
+
+const lotPhotosUpload = multer({
+  storage,
+  limits: {
+    fileSize: MAX_LOT_PHOTO_SIZE,
+    files: MAX_LOT_PHOTOS_PER_UPLOAD,
+  },
+  fileFilter: (req, file, cb) => {
+    const isValidMime = LOT_PHOTO_TYPES.includes(file.mimetype.toLowerCase());
+    const isValidExt = LOT_PHOTO_EXTS.test(file.originalname.toLowerCase());
+
+    if (!isValidMime || !isValidExt) {
+      const err = new Error('Unsupported file format. Only JPG, PNG and WEBP images are allowed.');
+      err.status = 400;
+      return cb(err, false);
+    }
+    cb(null, true);
+  },
+});
+
+/**
+ * Middleware for lot photo uploads (multipart field "photos") with error formatting
+ */
+export const uploadLotPhotosMiddleware = (req, res, next) => {
+  const uploadHandler = lotPhotosUpload.array('photos', MAX_LOT_PHOTOS_PER_UPLOAD);
+
+  uploadHandler(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({
+          success: false,
+          message: `File size too large. Each photo must be ${MAX_LOT_PHOTO_SIZE / (1024 * 1024)} MB or smaller.`,
+        });
+      }
+      if (err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT') {
+        return res.status(400).json({
+          success: false,
+          message: `You can upload up to ${MAX_LOT_PHOTOS_PER_UPLOAD} photos at a time.`,
+        });
+      }
+      return res.status(err.status || 400).json({
+        success: false,
+        message: err.message || 'File upload error',
+      });
+    }
+    next();
+  });
+};
+
 /**
  * Middleware for facility image uploads with error formatting
  */

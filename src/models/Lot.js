@@ -129,6 +129,13 @@ const lotSchema = new mongoose.Schema(
       default: 'Grade A Industrial',
       trim: true,
     },
+    // Value of a ListingOption (category: region), e.g. 'north_america'
+    region: {
+      type: String,
+      default: '',
+      trim: true,
+      index: true,
+    },
     location: {
       type: String,
       required: [true, 'Lot location is required'],

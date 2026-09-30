@@ -202,6 +202,8 @@ async function runTests() {
       askingPricePerKg: 2.15,
       certificationAccepted: true,
       draftStep: 2,
+      // Requires region options in the database (npm run seed:options)
+      region: 'north_america',
     };
 
     const saveDraftRes = await makeRequest('/api/vendor-portal/listings/draft', {
