@@ -138,6 +138,30 @@ const optionsData = [
     description: 'Seller handles transport, export/import duties, taxes, and final delivery.',
     sortOrder: 5,
   },
+
+  // 4. Operator Settings - Default Payment Terms
+  { category: 'payment_terms', value: 'Net 15', label: 'Net 15', sortOrder: 1 },
+  { category: 'payment_terms', value: 'Net 30', label: 'Net 30', sortOrder: 2 },
+  { category: 'payment_terms', value: 'Net 45', label: 'Net 45', sortOrder: 3 },
+  { category: 'payment_terms', value: 'Net 60', label: 'Net 60', sortOrder: 4 },
+
+  // 5. Operator Settings - Billing Currencies
+  { category: 'billing_currency', value: 'USD', label: 'USD - United States Dollar', sortOrder: 1 },
+  { category: 'billing_currency', value: 'EUR', label: 'EUR - Euro', sortOrder: 2 },
+  { category: 'billing_currency', value: 'GBP', label: 'GBP - British Pound', sortOrder: 3 },
+  { category: 'billing_currency', value: 'CAD', label: 'CAD - Canadian Dollar', sortOrder: 4 },
+
+  // 6. Operator Settings - Default RBAC designation roles (used until an operator saves their own)
+  { category: 'rbac_role', value: 'vendor', label: 'Vendor', sortOrder: 1 },
+  { category: 'rbac_role', value: 'staff', label: 'Staff', sortOrder: 2 },
+  { category: 'rbac_role', value: 'director', label: 'Director', sortOrder: 3 },
+  { category: 'rbac_role', value: 'admin', label: 'Admin', sortOrder: 4 },
+
+  // 7. Operator Settings - Default RBAC permission modules
+  { category: 'rbac_module', value: 'weighbridge_ops', label: 'Weighbridge Operations', sortOrder: 1 },
+  { category: 'rbac_module', value: 'financial_approval', label: 'Financial Appr.', sortOrder: 2 },
+  { category: 'rbac_module', value: 'audit_trail', label: 'Audit Trail Logs', sortOrder: 3 },
+  { category: 'rbac_module', value: 'inventory', label: 'Inventory Management', sortOrder: 4 },
 ];
 
 async function seedListingOptions() {

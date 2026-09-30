@@ -18,7 +18,9 @@
     "test:vendor-portal": "node test-vendor-portal.js",
     "test:vendor-settings": "node test-vendor-settings.js",
     "seed:deals": "node src/scripts/seedActiveDeals.js",
-    "seed:deals:clean": "node src/scripts/seedActiveDeals.js --clean"
+    "seed:deals:clean": "node src/scripts/seedActiveDeals.js --clean",
+    "seed:options": "node src/scripts/seedListingOptions.js",
+    "seed:operator-settings": "node src/scripts/seedOperatorSettings.js"
   },
   "keywords": [
     "mern",

@@ -5,7 +5,15 @@ const listingOptionSchema = new mongoose.Schema(
     category: {
       type: String,
       required: [true, 'Option category is required'],
-      enum: ['material_type', 'packaging_type', 'incoterm'],
+      enum: [
+        'material_type',
+        'packaging_type',
+        'incoterm',
+        'payment_terms',
+        'billing_currency',
+        'rbac_role',
+        'rbac_module',
+      ],
       index: true,
     },
     value: {

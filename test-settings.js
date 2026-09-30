@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import User from './src/models/User.js';
 import Vendor from './src/models/Vendor.js';
 import OperatorSettings from './src/models/OperatorSettings.js';
+import ListingOption from './src/models/ListingOption.js';
 import {
   getSettings,
   updateSettings,
@@ -15,6 +16,7 @@ import {
   updateSecurityQuestions,
   addWhitelistVendor,
   removeWhitelistVendor,
+  addMember,
 } from './src/controllers/settingsController.js';
 import { createOrder } from './src/controllers/orderController.js';
 import { encrypt, decrypt, maskApiKey } from './src/utils/cryptoUtils.js';
@@ -81,9 +83,28 @@ User.findById = (id) => {
   return chain;
 };
 
+const matchesUserQuery = (u, query = {}) => {
+  if (query._id && u._id.toString() !== query._id.toString()) return false;
+  if (query.role && u.role !== query.role) return false;
+  if (query.email && u.email !== query.email) return false;
+  if (query.organizationOwner && u.organizationOwner?.toString() !== query.organizationOwner.toString()) return false;
+  if (query.$or && !query.$or.some((cond) => matchesUserQuery(u, cond))) return false;
+  return true;
+};
+
+User.findOne = (query = {}) => {
+  const u = memoryUsers.find((user) => matchesUserQuery(user, query));
+  return Promise.resolve(u || null);
+};
+
+User.create = async (data) => {
+  const created = { _id: new mongoose.Types.ObjectId(), createdAt: new Date(), ...data };
+  memoryUsers.push(created);
+  return created;
+};
+
 User.find = (query = {}) => {
-  let list = [...memoryUsers];
-  if (query.role) list = list.filter((u) => u.role === query.role);
+  let list = memoryUsers.filter((u) => matchesUserQuery(u, query));
   const result = list.map((u) => ({
     _id: u._id,
     fullName: u.fullName,
@@ -170,6 +191,14 @@ OperatorSettings.findById = (id) => {
 OperatorSettings.create = async (data) => {
   const newSetting = {
     _id: new mongoose.Types.ObjectId(),
+    // Mirror mongoose nested-path initialisation (empty values, no hardcoded defaults)
+    procurementProfile: {},
+    approvalWorkflows: { approvers: [] },
+    materialPreferences: {},
+    priceFixing: {},
+    logisticsPartners: [],
+    vendorWhitelisting: [],
+    rbac: { roles: [], modules: [] },
     ...data,
     save: async function () {
       const idx = memorySettings.findIndex((x) => x._id.toString() === this._id.toString());
@@ -181,8 +210,48 @@ OperatorSettings.create = async (data) => {
   return newSetting;
 };
 
+// Dropdown options stored in the database
+const memoryOptions = [
+  { category: 'payment_terms', value: 'Net 30', label: 'Net 30', isActive: true, sortOrder: 1 },
+  { category: 'payment_terms', value: 'Net 45', label: 'Net 45', isActive: true, sortOrder: 2 },
+  { category: 'billing_currency', value: 'USD', label: 'USD - United States Dollar', isActive: true, sortOrder: 1 },
+  { category: 'rbac_role', value: 'vendor', label: 'Vendor', isActive: true, sortOrder: 1 },
+  { category: 'rbac_role', value: 'director', label: 'Director', isActive: true, sortOrder: 2 },
+  { category: 'rbac_module', value: 'weighbridge_ops', label: 'Weighbridge Operations', isActive: true, sortOrder: 1 },
+  { category: 'rbac_module', value: 'inventory', label: 'Inventory Management', isActive: true, sortOrder: 2 },
+];
+ListingOption.find = (query = {}) => {
+  const categories = query.category?.$in || [];
+  const list = memoryOptions.filter((o) => categories.includes(o.category) && o.isActive);
+  return {
+    sort: () => Promise.resolve(list),
+    then: (fn) => Promise.resolve(list).then(fn),
+  };
+};
+
 // Order Create & FindOne Mock
 import Order from './src/models/Order.js';
+
+// Minimal aggregate mock for compliance score ($match operator/vendor/status + $group)
+Order.aggregate = async (pipeline) => {
+  const match = pipeline[0].$match;
+  const vendorIds = match.vendor.$in.map(String);
+  const groups = {};
+  memoryOrders
+    .filter(
+      (o) =>
+        String(o.operator) === String(match.operator) &&
+        vendorIds.includes(String(o.vendor)) &&
+        o.status !== 'Cancelled'
+    )
+    .forEach((o) => {
+      const key = String(o.vendor);
+      groups[key] = groups[key] || { _id: o.vendor, total: 0, fulfilled: 0 };
+      groups[key].total += 1;
+      if (['Delivered', 'Completed'].includes(o.status)) groups[key].fulfilled += 1;
+    });
+  return Object.values(groups);
+};
 Order.findOne = () => ({
   sort: () => Promise.resolve(null),
   then: (fn) => Promise.resolve(null).then(fn),
@@ -266,6 +335,7 @@ async function runSettingsTests() {
       email: 'j.peterson@apex-recycling.com',
       password: hashedPw,
       role: 'operator',
+      organizationOwner: operator1Id,
     },
   ];
 
@@ -293,28 +363,45 @@ async function runSettingsTests() {
     },
   ];
 
-  // TEST 1: GET /api/settings auto-seeds defaults and returns populated data
+  // TEST 1: GET /api/settings with no saved record returns an empty state (no hardcoded defaults)
   {
     const req = { user: memoryUsers[0] };
     const res = createMockRes();
-    await getSettings(req, res, () => {});
+    await getSettings(req, res, (err) => err && console.error('Error in getSettings Test 1:', err));
 
     assert(res.statusCode === 200, 'Get Settings: Returns 200 OK');
+    assert(res.body.configured === false, 'Get Settings: Reports not configured when nothing is saved');
+    assert(memorySettings.length === 0, 'Get Settings: GET does not create or seed a settings record');
     assert(
-      res.body.settings.procurementProfile.facilityName === 'Apex Recycling Plant - West Coast',
-      'Get Settings: Default facility name populated'
+      res.body.settings.procurementProfile.facilityName === '' &&
+        res.body.settings.priceFixing.baseMaterialRate === null &&
+        res.body.settings.erpIntegration.apiKeyMasked === '',
+      'Get Settings: Empty values returned instead of hardcoded defaults'
     );
     assert(
-      res.body.settings.priceFixing.baseMaterialRate === 500,
-      'Get Settings: Base material rate matches reference ($500.00)'
-    );
-    assert(
-      res.body.settings.erpIntegration.apiKeyMasked.includes('••••'),
-      'Get Settings: ERP API Key is masked (dots + last 4 characters)'
+      res.body.options.paymentTerms.length === 2 && res.body.options.billingCurrencies.length === 1,
+      'Get Settings: Dropdown options loaded from the database'
     );
     assert(
       res.body.accountDetails.fullName === 'Marcus Thorne',
       'Get Settings: Account details read directly from logged-in user'
+    );
+
+    const accountIds = res.body.accounts.map((acc) => acc._id.toString());
+    assert(
+      accountIds.length === 2 &&
+        accountIds.includes(operator1Id.toString()) &&
+        accountIds.includes(approverUserId.toString()),
+      'Accounts: Lists the operator and their team members'
+    );
+    assert(
+      !accountIds.includes(operator2Id.toString()) &&
+        !res.body.availableUsers.some((u) => u._id.toString() === operator2Id.toString()),
+      'Scoping: Accounts / approver candidates never include users from another organization'
+    );
+    assert(
+      res.body.accounts.every((acc) => ['active', 'offline'].includes(acc.status)),
+      'Accounts: Each account has an active/offline status'
     );
   }
 
@@ -368,7 +455,7 @@ async function runSettingsTests() {
       body: {
         procurementProfile: {
           facilityName: 'Apex West Coast Advanced Smelter',
-          procurementLimit: 300000,
+          procurementLimit: '$ 300,000.00',
           defaultPaymentTerms: 'Net 45',
           billingCurrency: 'USD',
         },
@@ -391,6 +478,56 @@ async function runSettingsTests() {
       res.body.settings.priceFixing.baseMaterialRate === 520.5,
       'Update Settings: Base material rate successfully updated'
     );
+    assert(
+      res.body.settings.procurementProfile.procurementLimit === 300000,
+      'Update Settings: Formatted currency input ("$ 300,000.00") parsed to a number'
+    );
+  }
+
+  // TEST 4b: Dropdown values must exist in the database options
+  {
+    const req = {
+      user: memoryUsers[0],
+      body: { procurementProfile: { defaultPaymentTerms: 'Net 999' } },
+    };
+    const res = createMockRes();
+    await updateSettings(req, res, () => {});
+    assert(res.statusCode === 400, 'Validation: Payment terms not in the database options rejected with 400');
+  }
+
+  // TEST 4c: RBAC matrix - custom role added, grants saved, unknown roles/modules ignored
+  {
+    memorySettings[0].rbac = {
+      roles: [{ key: 'admin', label: 'Admin' }],
+      modules: [{ key: 'inventory', label: 'Inventory', grants: ['admin'] }],
+    };
+    const req = {
+      user: memoryUsers[0],
+      body: {
+        rbac: {
+          roles: [{ key: 'admin', label: 'Admin' }, { label: 'Quality Lead' }],
+          modules: [
+            { key: 'inventory', grants: ['admin', 'quality_lead', 'ghost_role'] },
+            { key: 'not_a_module', grants: ['admin'] },
+          ],
+        },
+      },
+    };
+    const res = createMockRes();
+    await updateSettings(req, res, (err) => err && console.error('Error in RBAC Test:', err));
+
+    assert(res.statusCode === 200, 'RBAC: Matrix update saved with 200 OK');
+    const rbac = res.body.settings.rbac;
+    assert(rbac.roles.some((r) => r.key === 'quality_lead'), 'RBAC: Custom role added with generated key');
+    assert(
+      rbac.modules.length === 1 && rbac.modules[0].grants.join(',') === 'admin,quality_lead',
+      'RBAC: Grants saved; unknown roles and unknown modules ignored'
+    );
+
+    const dupReq = { user: memoryUsers[0], body: { rbac: { roles: [{ label: 'Admin' }, { label: 'admin' }] } } };
+    const dupRes = createMockRes();
+    await updateSettings(dupReq, dupRes, () => {});
+    assert(dupRes.statusCode === 400, 'RBAC: Duplicate role names rejected with 400');
   }
 
   // TEST 5: ERP API Key Regeneration (Full key returned ONLY once)
@@ -522,6 +659,36 @@ async function runSettingsTests() {
       resWith2FA.statusCode === 201,
       'High Value Transaction: >$10k order with valid 2FA code allowed and created with 201'
     );
+
+    // Configure a threshold above the order value -> 2FA no longer required
+    const thresholdReq = { user: memoryUsers[0], body: { securityAccess: { twoFactorThreshold: '100,000' } } };
+    const thresholdRes = createMockRes();
+    await updateSettings(thresholdReq, thresholdRes, () => {});
+    assert(
+      thresholdRes.body.settings.securityAccess.twoFactorThreshold === 100000,
+      '2FA Threshold: Saved from formatted input'
+    );
+
+    const belowReq = {
+      user: memoryUsers[0],
+      headers: {},
+      body: { vendorId: vendor1Id, commodity: 'Lead Scrap', quantity: 20, value: 50000 },
+    };
+    const belowRes = createMockRes();
+    await createOrder(belowReq, belowRes, () => {});
+    assert(belowRes.statusCode === 201, '2FA Threshold: Order below configured threshold needs no 2FA code');
+
+    const aboveReq = {
+      user: memoryUsers[0],
+      headers: {},
+      body: { vendorId: vendor1Id, commodity: 'Lead Scrap', quantity: 20, value: 150000 },
+    };
+    const aboveRes = createMockRes();
+    await createOrder(aboveReq, aboveRes, () => {});
+    assert(
+      aboveRes.statusCode === 403 && aboveRes.body.requires2FA === true,
+      '2FA Threshold: Order above configured threshold requires 2FA code'
+    );
   }
 
   // TEST 8: Whitelist Vendor Management (Add, Status Change, Remove)
@@ -537,6 +704,18 @@ async function runSettingsTests() {
     assert(addRes.statusCode === 200, 'Whitelist: Vendor added with 200 OK');
     const item = addRes.body.vendorWhitelisting.find((x) => x.vendorId.toString() === vendor2Id.toString());
     assert(item && item.status === 'Restricted', 'Whitelist: Vendor status correctly set to Restricted');
+
+    // Compliance score is calculated from real orders: 1 delivered of 2 non-cancelled = 50%
+    memoryOrders.push(
+      { _id: new mongoose.Types.ObjectId(), operator: operator1Id, vendor: vendor2Id, status: 'Delivered' },
+      { _id: new mongoose.Types.ObjectId(), operator: operator1Id, vendor: vendor2Id, status: 'Processing' },
+      { _id: new mongoose.Types.ObjectId(), operator: operator1Id, vendor: vendor2Id, status: 'Cancelled' },
+      { _id: new mongoose.Types.ObjectId(), operator: operator2Id, vendor: vendor2Id, status: 'Delivered' }
+    );
+    const scoreRes = createMockRes();
+    await addWhitelistVendor(addReq, scoreRes, () => {});
+    const scored = scoreRes.body.vendorWhitelisting.find((x) => x.vendorId.toString() === vendor2Id.toString());
+    assert(scored && scored.complianceScore === 50, 'Whitelist: Compliance score calculated from this operator orders (50%)');
 
     // Remove Vendor 2
     const delReq = {
@@ -559,10 +738,16 @@ async function runSettingsTests() {
     const resOp2 = createMockRes();
     await getSettings(reqOp2, resOp2, () => {});
 
-    assert(resOp2.statusCode === 200, 'Scoping: Operator 2 gets their own scoped settings record');
+    assert(resOp2.statusCode === 200, 'Scoping: Operator 2 gets their own scoped settings response');
     assert(
-      resOp2.body.settings._id.toString() !== memorySettings[0]._id.toString(),
-      'Scoping: Operator 2 settings ID is completely separate from Operator 1'
+      resOp2.body.configured === false &&
+        resOp2.body.settings._id === null &&
+        resOp2.body.settings.procurementProfile.facilityName === '',
+      'Scoping: Operator 2 does not see Operator 1 settings'
+    );
+    assert(
+      resOp2.body.accounts.length === 1 && resOp2.body.accounts[0]._id.toString() === operator2Id.toString(),
+      'Scoping: Operator 2 accounts list contains only their own organization'
     );
   }
 
@@ -591,6 +776,116 @@ async function runSettingsTests() {
     const goodPwRes = createMockRes();
     await changePassword(goodPwReq, goodPwRes, () => {});
     assert(goodPwRes.statusCode === 200, 'Password Change: Valid password update succeeds with 200 OK');
+  }
+
+  // TEST 11: Add New Member - validation, creation, conflicts and ownership
+  {
+    // memorySettings[0].rbac currently has roles admin + quality_lead and module inventory (from TEST 4c)
+    const validBody = {
+      fullName: 'Johnathan Miller',
+      temporaryPassword: 'EMP-49201',
+      email: 'J.Miller@Logistics.com',
+      phoneNumber: '+1 (555) 000-0000',
+      role: 'quality_lead',
+      moduleAccess: { inventory: true },
+    };
+
+    const emptyRes = createMockRes();
+    await addMember({ user: memoryUsers[0], body: {} }, emptyRes, () => {});
+    assert(
+      emptyRes.statusCode === 400 &&
+        ['fullName', 'temporaryPassword', 'email', 'phoneNumber', 'role'].every((f) => emptyRes.body.errors[f]),
+      'Add Member: Empty payload rejected with 400 and per-field errors'
+    );
+
+    const badEmailRes = createMockRes();
+    await addMember({ user: memoryUsers[0], body: { ...validBody, email: 'not-an-email' } }, badEmailRes, () => {});
+    assert(badEmailRes.statusCode === 400 && badEmailRes.body.errors.email, 'Add Member: Invalid email rejected with 400');
+
+    const badRoleRes = createMockRes();
+    await addMember({ user: memoryUsers[0], body: { ...validBody, role: 'emperor' } }, badRoleRes, () => {});
+    assert(badRoleRes.statusCode === 400 && badRoleRes.body.errors.role, 'Add Member: Role outside RBAC roles rejected');
+
+    const badModuleRes = createMockRes();
+    await addMember(
+      { user: memoryUsers[0], body: { ...validBody, moduleAccess: ['inventory', 'nuclear_launch'] } },
+      badModuleRes,
+      () => {}
+    );
+    assert(badModuleRes.statusCode === 400 && badModuleRes.body.errors.moduleAccess, 'Add Member: Unknown module rejected');
+
+    const weakPwRes = createMockRes();
+    await addMember({ user: memoryUsers[0], body: { ...validBody, temporaryPassword: 'short' } }, weakPwRes, () => {});
+    assert(weakPwRes.statusCode === 400 && weakPwRes.body.errors.temporaryPassword, 'Add Member: Weak temporary password rejected');
+
+    const okRes = createMockRes();
+    await addMember({ user: memoryUsers[0], body: validBody }, okRes, (err) => err && console.error('Add Member error:', err));
+    assert(okRes.statusCode === 201, 'Add Member: Valid member created with 201');
+    assert(
+      okRes.body.member.email === 'j.miller@logistics.com' &&
+        okRes.body.member.designationRole === 'quality_lead' &&
+        okRes.body.member.moduleAccess.join(',') === 'inventory' &&
+        okRes.body.member.jobTitle === 'Quality Lead',
+      'Add Member: Email normalised, role label used as job title, module access stored'
+    );
+    assert(
+      !('password' in okRes.body.member) && !('temporaryPassword' in okRes.body.member),
+      'Add Member: Response never includes the password'
+    );
+    const created = memoryUsers.find((u) => u.email === 'j.miller@logistics.com');
+    assert(
+      created && created.organizationOwner.toString() === operator1Id.toString() && created.role === 'operator',
+      'Add Member: Member linked to the operator organization'
+    );
+    assert(
+      okRes.body.accounts.some((acc) => acc.email === 'j.miller@logistics.com'),
+      'Add Member: Response includes refreshed accounts list with the new member'
+    );
+
+    const dupRes = createMockRes();
+    await addMember({ user: memoryUsers[0], body: { ...validBody, email: 'marcus@apex-recycling.com' } }, dupRes, () => {});
+    assert(
+      dupRes.statusCode === 409 && dupRes.body.message === 'Email is already registered',
+      'Add Member: Duplicate email rejected with 409 Conflict'
+    );
+
+    const teamMember = memoryUsers.find((u) => u._id.toString() === approverUserId.toString());
+    const nonOwnerRes = createMockRes();
+    await addMember({ user: teamMember, body: { ...validBody, email: 'other@example.com' } }, nonOwnerRes, () => {});
+    assert(nonOwnerRes.statusCode === 403, 'Add Member: Team members (non-owners) cannot add members');
+  }
+
+  // TEST 12: Operators without saved RBAC get the default roles/modules stored in the database
+  {
+    const getRes = createMockRes();
+    await getSettings({ user: memoryUsers[1] }, getRes, (err) => err && console.error(err));
+    const rbac = getRes.body.settings.rbac;
+    assert(
+      rbac.roles.map((r) => r.key).join(',') === 'vendor,director' &&
+        rbac.modules.map((m) => m.key).join(',') === 'weighbridge_ops,inventory',
+      'Default RBAC: Roles and modules loaded from database defaults when none are saved'
+    );
+
+    const addRes = createMockRes();
+    await addMember(
+      {
+        user: memoryUsers[1],
+        body: {
+          fullName: 'Default Role Member',
+          temporaryPassword: 'EMP-49201',
+          email: 'default.member@example.com',
+          phoneNumber: '+1 (555) 000-0001',
+          role: 'vendor',
+          moduleAccess: { weighbridge_ops: true, inventory: false },
+        },
+      },
+      addRes,
+      (err) => err && console.error(err)
+    );
+    assert(
+      addRes.statusCode === 201 && addRes.body.member.moduleAccess.join(',') === 'weighbridge_ops',
+      'Default RBAC: Member can be added using a default role and module booleans'
+    );
   }
 
   console.log('\n====================================================');

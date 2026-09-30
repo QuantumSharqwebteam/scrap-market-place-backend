@@ -3,10 +3,14 @@ import crypto from 'crypto';
 const ALGORITHM = 'aes-256-gcm';
 
 /**
- * Get or derive a 32-byte encryption key from JWT_SECRET or fallback environment variable
+ * Derive a 32-byte encryption key from ENCRYPTION_KEY (or JWT_SECRET).
+ * Throws if neither is configured — there is no built-in fallback secret.
  */
 const getEncryptionKey = () => {
-  const secret = process.env.ENCRYPTION_KEY || process.env.JWT_SECRET || 'leadtrack_secure_industrial_2026_default_secret_key';
+  const secret = process.env.ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (!secret || !secret.trim()) {
+    throw new Error('Server configuration error: ENCRYPTION_KEY (or JWT_SECRET) is not configured');
+  }
   return crypto.createHash('sha256').update(secret).digest();
 };
 

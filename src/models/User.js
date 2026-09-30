@@ -43,6 +43,30 @@ const userSchema = new mongoose.Schema(
       ref: 'Vendor',
       default: null,
     },
+    // Owning operator account for team members (null for the account owner itself)
+    organizationOwner: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+      index: true,
+    },
+    // Team member details (set when added from Operator Settings)
+    phoneNumber: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    // Key of a role in the owner's OperatorSettings.rbac.roles
+    designationRole: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    // Keys of modules in the owner's OperatorSettings.rbac.modules
+    moduleAccess: {
+      type: [String],
+      default: [],
+    },
     // Security & 2FA Configuration
     twoFactorEnabled: {
       type: Boolean,

@@ -10,6 +10,7 @@ import {
   updateSecurityQuestions,
   addWhitelistVendor,
   removeWhitelistVendor,
+  addMember,
 } from '../controllers/settingsController.js';
 import { protect, requirePermission } from '../middleware/authMiddleware.js';
 import { PERMISSIONS } from '../config/permissions.js';
@@ -37,6 +38,9 @@ router.put('/security-questions', updateSecurityQuestions);
 // Vendor Whitelist Management
 router.post('/whitelist/vendor', requirePermission(PERMISSIONS.SETTINGS_WHITELIST_MANAGE), addWhitelistVendor);
 router.delete('/whitelist/vendor/:vendorId', requirePermission(PERMISSIONS.SETTINGS_WHITELIST_MANAGE), removeWhitelistVendor);
+
+// Organization Team Members
+router.post('/members', requirePermission(PERMISSIONS.SETTINGS_UPDATE), addMember);
 
 export default router;
 

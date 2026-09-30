@@ -1,6 +1,7 @@
 import Order from '../models/Order.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
+import OperatorSettings from '../models/OperatorSettings.js';
 import { emitToUser, getIO } from '../socket.js';
 
 /**
@@ -554,13 +555,22 @@ export const createOrder = async (req, res, next) => {
 
     const orderAmount = Number(value);
 
-    // High-value transaction 2FA Check (Mandatory for transactions over $10,000 when 2FA is enabled)
-    if (orderAmount > 10000 && req.user.twoFactorEnabled) {
+    // High-value transaction 2FA check. The threshold comes from the operator's settings;
+    // when no threshold is configured, 2FA is required for every order (fail closed).
+    const operatorSettings = req.user.twoFactorEnabled
+      ? await OperatorSettings.findOne({ operator: req.user._id })
+      : null;
+    const twoFactorThreshold = operatorSettings?.securityAccess?.twoFactorThreshold;
+    const hasThreshold = twoFactorThreshold !== null && twoFactorThreshold !== undefined;
+
+    if (req.user.twoFactorEnabled && (!hasThreshold || orderAmount > twoFactorThreshold)) {
       const totpCode = req.headers['x-2fa-code'] || req.body.totpCode;
       if (!totpCode) {
         return res.status(403).json({
           requires2FA: true,
-          message: 'Two-Factor Authentication (2FA) verification code is mandatory for transactions over $10,000',
+          message: hasThreshold
+            ? `Two-Factor Authentication (2FA) verification code is mandatory for transactions over $${twoFactorThreshold.toLocaleString('en-US')}`
+            : 'Two-Factor Authentication (2FA) verification code is mandatory for this transaction',
         });
       }
 

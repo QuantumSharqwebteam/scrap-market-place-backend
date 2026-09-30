@@ -51,6 +51,46 @@ const vendorWhitelistItemSchema = new mongoose.Schema(
   { _id: true }
 );
 
+const rbacRoleSchema = new mongoose.Schema(
+  {
+    key: {
+      type: String,
+      required: [true, 'Role key is required'],
+      trim: true,
+      lowercase: true,
+    },
+    label: {
+      type: String,
+      required: [true, 'Role label is required'],
+      trim: true,
+    },
+  },
+  { _id: false }
+);
+
+const rbacModuleSchema = new mongoose.Schema(
+  {
+    key: {
+      type: String,
+      required: [true, 'Module key is required'],
+      trim: true,
+    },
+    label: {
+      type: String,
+      required: [true, 'Module label is required'],
+      trim: true,
+    },
+    // Role keys that are granted access to this module
+    grants: {
+      type: [String],
+      default: [],
+    },
+  },
+  { _id: false }
+);
+
+// Values are intentionally left empty by default. Starting values come from
+// the local seed script (src/scripts/seedOperatorSettings.js), never from code.
 const operatorSettingsSchema = new mongoose.Schema(
   {
     operator: {
@@ -63,23 +103,23 @@ const operatorSettingsSchema = new mongoose.Schema(
     procurementProfile: {
       facilityName: {
         type: String,
-        default: 'Apex Recycling Plant - West Coast',
+        default: '',
         trim: true,
       },
       procurementLimit: {
         type: Number,
-        default: 250000.0,
+        default: null,
         min: [0, 'Procurement limit must be a positive number'],
       },
+      // Validated against ListingOption (category: payment_terms)
       defaultPaymentTerms: {
         type: String,
-        enum: ['Net 15', 'Net 30', 'Net 45', 'Net 60'],
-        default: 'Net 30',
+        default: '',
       },
+      // Validated against ListingOption (category: billing_currency)
       billingCurrency: {
         type: String,
-        enum: ['USD', 'EUR', 'GBP', 'CAD'],
-        default: 'USD',
+        default: '',
       },
     },
 
@@ -87,7 +127,7 @@ const operatorSettingsSchema = new mongoose.Schema(
     approvalWorkflows: {
       managerSignoffThreshold: {
         type: Number,
-        default: 50000.0,
+        default: null,
         min: [0, 'Sign-off threshold must be a positive number'],
       },
       approvers: {
@@ -100,22 +140,22 @@ const operatorSettingsSchema = new mongoose.Schema(
     materialPreferences: {
       minimumPurity: {
         type: Number,
-        default: 99.97,
+        default: null,
         min: [0, 'Minimum purity cannot be less than 0%'],
         max: [100, 'Minimum purity cannot exceed 100%'],
       },
       targetVolume: {
         type: Number,
-        default: 1200,
+        default: null,
         min: [0, 'Target volume must be a positive number'],
       },
       lowStockAlertEnabled: {
         type: Boolean,
-        default: true,
+        default: false,
       },
       lowStockThreshold: {
         type: Number,
-        default: 200,
+        default: null,
         min: [0, 'Low stock threshold must be a positive number'],
       },
     },
@@ -123,22 +163,27 @@ const operatorSettingsSchema = new mongoose.Schema(
     // 4. Logistics Partners
     logisticsPartners: {
       type: [logisticsPartnerSchema],
-      default: [
-        { carrierName: 'Global Freight Pro', apiStatus: 'Connected' },
-        { carrierName: 'IronRoad Logistics', apiStatus: 'Inactive' },
-      ],
+      default: [],
     },
 
     // 5. Security & ERP Access
+    securityAccess: {
+      // Orders above this amount require a 2FA code (when 2FA is enabled)
+      twoFactorThreshold: {
+        type: Number,
+        default: null,
+        min: [0, '2FA threshold must be a positive number'],
+      },
+    },
     erpIntegration: {
       integrationName: {
         type: String,
-        default: 'SAP S/4HANA v2.1.8',
+        default: '',
         trim: true,
       },
       apiKeyMasked: {
         type: String,
-        default: '••••••••••••••••39A2',
+        default: '',
       },
       apiKeyHash: {
         type: String,
@@ -152,7 +197,7 @@ const operatorSettingsSchema = new mongoose.Schema(
       },
       lastGeneratedAt: {
         type: Date,
-        default: Date.now,
+        default: null,
       },
     },
 
@@ -160,18 +205,18 @@ const operatorSettingsSchema = new mongoose.Schema(
     priceFixing: {
       baseMaterialRate: {
         type: Number,
-        default: 500.0,
+        default: null,
         min: [0, 'Base material rate must be positive'],
       },
       marketAdjustment: {
         type: Number,
-        default: 15.0,
+        default: null,
         min: [-100, 'Market adjustment cannot be below -100%'],
         max: [500, 'Market adjustment exceeds allowable range'],
       },
       manualPriceOverride: {
         type: Boolean,
-        default: true,
+        default: false,
       },
     },
 
@@ -179,6 +224,18 @@ const operatorSettingsSchema = new mongoose.Schema(
     vendorWhitelisting: {
       type: [vendorWhitelistItemSchema],
       default: [],
+    },
+
+    // 8. RBAC Permission Matrix (module x role grants)
+    rbac: {
+      roles: {
+        type: [rbacRoleSchema],
+        default: [],
+      },
+      modules: {
+        type: [rbacModuleSchema],
+        default: [],
+      },
     },
   },
   {

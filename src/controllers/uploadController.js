@@ -3,13 +3,11 @@ import { generatePresignedUploadUrl } from '../services/s3Service.js';
 // Allowed MIME types and extensions
 const ALLOWED_PDF_MIME_TYPES = ['application/pdf'];
 const ALLOWED_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/svg+xml'];
-const ALLOWED_LAB_MIME_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'];
 const MAX_PDF_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB in bytes
 const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB in bytes
-const MAX_LAB_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB in bytes
 
 /**
- * @desc    Generate a presigned S3 upload URL for PDF certifications, lab reports, approval policies, or brand logos
+ * @desc    Generate a presigned S3 upload URL for PDF certifications, approval policies, or brand logos
  * @route   POST /api/uploads/presign
  * @access  Private (Authenticated users)
  */
@@ -36,35 +34,8 @@ export const getPresignedUploadUrl = async (req, res, next) => {
     const cleanFileType = fileType.trim().toLowerCase();
     const cleanFileName = fileName.trim().toLowerCase();
     const isLogoFolder = folder === 'logos' || folder === 'brand-logos';
-    const isLabFolder = folder === 'lab-analysis' || folder === 'lab-reports' || folder === 'lab';
 
-    if (isLabFolder) {
-      const isLabType = ALLOWED_LAB_MIME_TYPES.includes(cleanFileType);
-      const isLabExt = /\.(pdf|png|jpg|jpeg)$/i.test(cleanFileName);
-
-      if (!isLabType || !isLabExt) {
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid file format. Lab analysis documents must be PDF, PNG, or JPG formats.',
-        });
-      }
-
-      if (fileSize !== undefined && fileSize !== null) {
-        const numSize = Number(fileSize);
-        if (isNaN(numSize) || numSize <= 0) {
-          return res.status(400).json({
-            success: false,
-            message: 'File size must be a valid positive number',
-          });
-        }
-        if (numSize > MAX_LAB_SIZE_BYTES) {
-          return res.status(400).json({
-            success: false,
-            message: 'Lab analysis file exceeds the maximum allowed size of 5 MB.',
-          });
-        }
-      }
-    } else if (isLogoFolder) {
+    if (isLogoFolder) {
       const isImgType = ALLOWED_IMAGE_MIME_TYPES.includes(cleanFileType);
       const isImgExt = /\.(png|jpg|jpeg|webp|svg)$/i.test(cleanFileName);
 
@@ -129,15 +100,11 @@ export const getPresignedUploadUrl = async (req, res, next) => {
       });
     }
 
-    let targetFolder = folder;
-    if (isLogoFolder) targetFolder = 'brand-logos';
-    if (isLabFolder) targetFolder = 'lab-analysis';
-
     // Generate presigned URL
     const uploadDetails = await generatePresignedUploadUrl({
       fileName: fileName.trim(),
       fileType: cleanFileType,
-      folder: targetFolder,
+      folder: isLogoFolder ? 'brand-logos' : folder,
       expiresIn: 300, // 5 minutes
     });
 
@@ -145,10 +112,9 @@ export const getPresignedUploadUrl = async (req, res, next) => {
       success: true,
       message: 'Presigned upload URL generated successfully',
       ...uploadDetails,
-      uploadUrl: uploadDetails.presignedUrl,
-      downloadUrl: uploadDetails.fileUrl,
     });
   } catch (error) {
+    // Handle missing AWS credentials or region gracefully
     if (error.message && error.message.includes('AWS')) {
       return res.status(500).json({
         success: false,
