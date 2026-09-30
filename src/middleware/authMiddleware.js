@@ -40,6 +40,12 @@ export const protect = async (req, res, next) => {
       });
     }
 
+    if (user.accessRevoked) {
+      return res.status(401).json({
+        message: 'Not authorized, access to this account has been revoked',
+      });
+    }
+
     req.user = user;
 
     // If user is a vendor, resolve and attach linked Vendor record

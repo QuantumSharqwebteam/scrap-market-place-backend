@@ -41,6 +41,9 @@ export const initSocket = (httpServer) => {
       if (!user) {
         return next(new Error('Authentication error: User not found'));
       }
+      if (user.accessRevoked) {
+        return next(new Error('Authentication error: Access revoked'));
+      }
 
       socket.user = user;
       next();

@@ -11,6 +11,9 @@ import {
   addWhitelistVendor,
   removeWhitelistVendor,
   addMember,
+  updateMemberPermissions,
+  revokeMemberAccess,
+  restoreMemberAccess,
 } from '../controllers/settingsController.js';
 import { protect, requirePermission } from '../middleware/authMiddleware.js';
 import { PERMISSIONS } from '../config/permissions.js';
@@ -41,6 +44,9 @@ router.delete('/whitelist/vendor/:vendorId', requirePermission(PERMISSIONS.SETTI
 
 // Organization Team Members
 router.post('/members', requirePermission(PERMISSIONS.SETTINGS_UPDATE), addMember);
+router.patch('/members/:id/permissions', requirePermission(PERMISSIONS.SETTINGS_UPDATE), updateMemberPermissions);
+router.patch('/members/:id/revoke', requirePermission(PERMISSIONS.SETTINGS_UPDATE), revokeMemberAccess);
+router.patch('/members/:id/restore', requirePermission(PERMISSIONS.SETTINGS_UPDATE), restoreMemberAccess);
 
 export default router;
 

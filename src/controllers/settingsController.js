@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { createRequire } from 'module';
 import mongoose from 'mongoose';
 import OperatorSettings from '../models/OperatorSettings.js';
@@ -167,12 +168,38 @@ const buildWhitelistResponse = async (operatorId, items = []) => {
   return formatWhitelistedVendors(items, scores);
 };
 
+const MEMBER_PROFILE_FIELDS =
+  'designationRole moduleAccess modulePermissions employeeId phoneNumber avatarUrl organizationOwner accessRevoked accessRevokedAt';
+const PERMISSION_LEVELS = ['full', 'view'];
+
+/**
+ * A member's module permissions. Members created before per-module levels existed
+ * only have `moduleAccess` (a list of module keys), which is treated as full control.
+ */
+const getMemberPermissions = (u) => {
+  if (u.modulePermissions?.length) {
+    return u.modulePermissions.map((p) => ({ module: p.module, level: p.level }));
+  }
+  return (u.moduleAccess || []).map((module) => ({ module, level: 'full' }));
+};
+
+const formatMemberProfile = (u) => ({
+  employeeId: u.employeeId || '',
+  phoneNumber: u.phoneNumber || '',
+  avatarUrl: u.avatarUrl || '',
+  designationRole: u.designationRole || '',
+  modulePermissions: getMemberPermissions(u),
+  isOwner: !u.organizationOwner,
+  accessRevoked: Boolean(u.accessRevoked),
+  accessRevokedAt: u.accessRevokedAt || null,
+});
+
 /**
  * Accounts in the operator's organization, with live presence from Socket.io
  */
 const loadOrgAccounts = async (operatorId) => {
   const users = await User.find(orgUsersFilter(operatorId)).select(
-    `${USER_PUBLIC_FIELDS} designationRole moduleAccess`
+    `${USER_PUBLIC_FIELDS} ${MEMBER_PROFILE_FIELDS}`
   );
   const rooms = getIO()?.sockets?.adapter?.rooms;
 
@@ -182,10 +209,9 @@ const loadOrgAccounts = async (operatorId) => {
     jobTitle: u.jobTitle,
     email: u.email,
     role: u.role,
-    designationRole: u.designationRole || '',
-    moduleAccess: u.moduleAccess || [],
+    ...formatMemberProfile(u),
     isCurrentUser: u._id.toString() === operatorId.toString(),
-    status: rooms?.get(`user_${u._id}`)?.size > 0 ? 'active' : 'offline',
+    status: u.accessRevoked ? 'revoked' : rooms?.get(`user_${u._id}`)?.size > 0 ? 'active' : 'offline',
   }));
 };
 
@@ -919,6 +945,17 @@ export const removeWhitelistVendor = async (req, res, next) => {
 };
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Generate a unique employee ID (EMP-#####) for a new member
+ */
+const generateEmployeeId = async () => {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = `EMP-${crypto.randomInt(10000, 100000)}`;
+    if (!(await User.findOne({ employeeId: candidate }))) return candidate;
+  }
+  throw new Error('Could not generate a unique employee ID');
+};
 // Digits with optional leading +, spaces, dashes, dots and parentheses; 7-15 digits in total
 const PHONE_REGEX = /^\+?[\d\s().-]+$/;
 
@@ -1013,8 +1050,10 @@ export const addMember = async (req, res, next) => {
 
     let member;
     try {
+      const employeeId = await generateEmployeeId();
       // Password is hashed by the User model pre-save hook
       member = await User.create({
+        employeeId,
         fullName: name,
         jobTitle: roleDef.label,
         email: normalisedEmail,
@@ -1023,7 +1062,7 @@ export const addMember = async (req, res, next) => {
         organizationOwner: operatorId,
         phoneNumber: phone,
         designationRole: roleDef.key,
-        moduleAccess: [...new Set(requestedModules)],
+        modulePermissions: [...new Set(requestedModules)].map((module) => ({ module, level: 'full' })),
       });
     } catch (err) {
       if (err?.code === 11000) {
@@ -1045,12 +1084,144 @@ export const addMember = async (req, res, next) => {
         email: member.email,
         phoneNumber: member.phoneNumber,
         designationRole: member.designationRole,
-        moduleAccess: member.moduleAccess,
+        employeeId: member.employeeId,
+        modulePermissions: getMemberPermissions(member),
+        moduleAccess: getMemberPermissions(member).map((p) => p.module),
         organizationOwner: member.organizationOwner,
         createdAt: member.createdAt,
       },
       accounts: await loadOrgAccounts(operatorId),
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Load a member of the requesting owner's organization, or send the error response.
+ * Returns null when a response has already been sent.
+ */
+const findOrgMember = async (req, res) => {
+  if (req.user.organizationOwner) {
+    res.status(403).json({ message: 'Only the organization owner can manage members' });
+    return null;
+  }
+
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    res.status(400).json({ message: 'Invalid member ID' });
+    return null;
+  }
+
+  const member = await User.findOne({ _id: id, organizationOwner: req.user._id });
+  if (!member) {
+    res.status(404).json({ message: 'Member not found in your organization' });
+    return null;
+  }
+  return member;
+};
+
+const memberResponse = async (req, member, message) => ({
+  success: true,
+  message,
+  member: {
+    _id: member._id,
+    fullName: member.fullName,
+    jobTitle: member.jobTitle,
+    email: member.email,
+    ...formatMemberProfile(member),
+  },
+  accounts: await loadOrgAccounts(req.user._id),
+});
+
+/**
+ * @desc    Update a member's module permission levels
+ * @route   PATCH /api/settings/members/:id/permissions
+ * @access  Private (Operator - organization owner)
+ * @body    { modulePermissions: { [moduleKey]: 'full' | 'view' | 'none' } }
+ *          or { modulePermissions: [{ module, level }] }
+ */
+export const updateMemberPermissions = async (req, res, next) => {
+  try {
+    const member = await findOrgMember(req, res);
+    if (!member) return;
+
+    const input = req.body?.modulePermissions;
+    let entries;
+    if (Array.isArray(input)) {
+      entries = input.map((p) => [p?.module, p?.level]);
+    } else if (input && typeof input === 'object') {
+      entries = Object.entries(input);
+    } else {
+      return res.status(400).json({ message: 'modulePermissions is required' });
+    }
+
+    const settings = await OperatorSettings.findOne({ operator: req.user._id });
+    const { modules } = await resolveRbac(settings);
+    const moduleKeys = new Set(modules.map((m) => m.key));
+
+    const permissions = [];
+    for (const [module, level] of entries) {
+      if (!moduleKeys.has(module)) {
+        return res.status(400).json({ message: `Unknown module: ${module}` });
+      }
+      if (level === 'none' || level === null || level === undefined) continue;
+      if (!PERMISSION_LEVELS.includes(level)) {
+        return res.status(400).json({ message: `Invalid permission level for ${module}` });
+      }
+      if (!permissions.some((p) => p.module === module)) {
+        permissions.push({ module, level });
+      }
+    }
+
+    member.modulePermissions = permissions;
+    member.moduleAccess = [];
+    await member.save();
+
+    return res.status(200).json(await memberResponse(req, member, 'Member permissions updated'));
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Revoke a member's access (blocks login, API and socket access)
+ * @route   PATCH /api/settings/members/:id/revoke
+ * @access  Private (Operator - organization owner)
+ */
+export const revokeMemberAccess = async (req, res, next) => {
+  try {
+    const member = await findOrgMember(req, res);
+    if (!member) return;
+
+    member.accessRevoked = true;
+    member.accessRevokedAt = new Date();
+    await member.save();
+
+    // Disconnect any live sessions
+    getIO()?.in(`user_${member._id}`).disconnectSockets(true);
+
+    return res.status(200).json(await memberResponse(req, member, `Access revoked for ${member.fullName}`));
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Restore a previously revoked member's access
+ * @route   PATCH /api/settings/members/:id/restore
+ * @access  Private (Operator - organization owner)
+ */
+export const restoreMemberAccess = async (req, res, next) => {
+  try {
+    const member = await findOrgMember(req, res);
+    if (!member) return;
+
+    member.accessRevoked = false;
+    member.accessRevokedAt = null;
+    await member.save();
+
+    return res.status(200).json(await memberResponse(req, member, `Access restored for ${member.fullName}`));
   } catch (error) {
     next(error);
   }

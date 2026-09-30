@@ -17,7 +17,12 @@ import {
   addWhitelistVendor,
   removeWhitelistVendor,
   addMember,
+  updateMemberPermissions,
+  revokeMemberAccess,
+  restoreMemberAccess,
 } from './src/controllers/settingsController.js';
+import { protect } from './src/middleware/authMiddleware.js';
+import jwt from 'jsonwebtoken';
 import { createOrder } from './src/controllers/orderController.js';
 import { encrypt, decrypt, maskApiKey } from './src/utils/cryptoUtils.js';
 
@@ -87,6 +92,7 @@ const matchesUserQuery = (u, query = {}) => {
   if (query._id && u._id.toString() !== query._id.toString()) return false;
   if (query.role && u.role !== query.role) return false;
   if (query.email && u.email !== query.email) return false;
+  if (query.employeeId && u.employeeId !== query.employeeId) return false;
   if (query.organizationOwner && u.organizationOwner?.toString() !== query.organizationOwner.toString()) return false;
   if (query.$or && !query.$or.some((cond) => matchesUserQuery(u, cond))) return false;
   return true;
@@ -94,6 +100,11 @@ const matchesUserQuery = (u, query = {}) => {
 
 User.findOne = (query = {}) => {
   const u = memoryUsers.find((user) => matchesUserQuery(user, query));
+  if (u && !u.save) {
+    u.save = async function () {
+      return this;
+    };
+  }
   return Promise.resolve(u || null);
 };
 
@@ -105,13 +116,8 @@ User.create = async (data) => {
 
 User.find = (query = {}) => {
   let list = memoryUsers.filter((u) => matchesUserQuery(u, query));
-  const result = list.map((u) => ({
-    _id: u._id,
-    fullName: u.fullName,
-    jobTitle: u.jobTitle,
-    email: u.email,
-    role: u.role,
-  }));
+  // Never expose password hashes, even from the mock
+  const result = list.map(({ password, ...safe }) => safe);
   return {
     select: () => Promise.resolve(result),
     limit: (n) => Promise.resolve(result.slice(0, n)),
@@ -886,6 +892,74 @@ async function runSettingsTests() {
       addRes.statusCode === 201 && addRes.body.member.moduleAccess.join(',') === 'weighbridge_ops',
       'Default RBAC: Member can be added using a default role and module booleans'
     );
+  }
+
+  // TEST 13: Member profile - permissions, revoke / restore, scoping
+  {
+    const member = memoryUsers.find((u) => u.email === 'j.miller@logistics.com');
+    assert(/^EMP-\d{5}$/.test(member.employeeId || ''), 'Member Profile: Employee ID generated on creation');
+
+    const listRes = createMockRes();
+    await getSettings({ user: memoryUsers[0] }, listRes, (err) => err && console.error(err));
+    const listed = listRes.body.accounts.find((a) => a.email === 'j.miller@logistics.com');
+    assert(
+      listed && listed.employeeId === member.employeeId && listed.phoneNumber === '+1 (555) 000-0000' &&
+        listed.modulePermissions.length === 1 && listed.modulePermissions[0].level === 'full',
+      'Member Profile: Accounts include employee ID, phone and module permissions'
+    );
+    const ownerRow = listRes.body.accounts.find((a) => a._id.toString() === operator1Id.toString());
+    assert(ownerRow.isOwner === true && listed.isOwner === false, 'Member Profile: Owner flagged separately from members');
+
+    const permReq = (body, user = memoryUsers[0], id = member._id) => ({ user, params: { id: String(id) }, body });
+
+    const okRes = createMockRes();
+    await updateMemberPermissions(permReq({ modulePermissions: { inventory: 'view' } }), okRes, (e) => e && console.error(e));
+    assert(
+      okRes.statusCode === 200 && okRes.body.member.modulePermissions[0].level === 'view',
+      'Permissions: Level updated to view only'
+    );
+
+    const noneRes = createMockRes();
+    await updateMemberPermissions(permReq({ modulePermissions: { inventory: 'none' } }), noneRes, () => {});
+    assert(noneRes.statusCode === 200 && noneRes.body.member.modulePermissions.length === 0, 'Permissions: "none" removes access');
+
+    const badModule = createMockRes();
+    await updateMemberPermissions(permReq({ modulePermissions: { reactor: 'full' } }), badModule, () => {});
+    assert(badModule.statusCode === 400, 'Permissions: Unknown module rejected');
+
+    const badLevel = createMockRes();
+    await updateMemberPermissions(permReq({ modulePermissions: { inventory: 'godmode' } }), badLevel, () => {});
+    assert(badLevel.statusCode === 400, 'Permissions: Invalid level rejected');
+
+    const otherOrg = createMockRes();
+    await updateMemberPermissions(permReq({ modulePermissions: {} }, memoryUsers[1]), otherOrg, () => {});
+    assert(otherOrg.statusCode === 404, 'Scoping: Another operator cannot edit this member (404)');
+
+    const selfRes = createMockRes();
+    await revokeMemberAccess(permReq({}, memoryUsers[0], operator1Id), selfRes, () => {});
+    assert(selfRes.statusCode === 404, 'Revoke: Owner cannot revoke their own account');
+
+    const revokeRes = createMockRes();
+    await revokeMemberAccess(permReq({}), revokeRes, (e) => e && console.error(e));
+    assert(
+      revokeRes.statusCode === 200 && member.accessRevoked === true &&
+        revokeRes.body.accounts.find((a) => a.email === 'j.miller@logistics.com').status === 'revoked',
+      'Revoke: Member marked revoked and shown as revoked in accounts'
+    );
+
+    // Revoked members are blocked by the auth middleware
+    const originalFindById = User.findById;
+    User.findById = () => ({ select: () => Promise.resolve(member) });
+    const token = jwt.sign({ id: String(member._id) }, process.env.JWT_SECRET);
+    const protectRes = createMockRes();
+    let nextCalled = false;
+    await protect({ headers: { authorization: `Bearer ${token}` } }, protectRes, () => { nextCalled = true; });
+    User.findById = originalFindById;
+    assert(!nextCalled && protectRes.statusCode === 401, 'Revoke: Revoked member blocked by auth middleware');
+
+    const restoreRes = createMockRes();
+    await restoreMemberAccess(permReq({}), restoreRes, () => {});
+    assert(restoreRes.statusCode === 200 && member.accessRevoked === false, 'Restore: Member access restored');
   }
 
   console.log('\n====================================================');

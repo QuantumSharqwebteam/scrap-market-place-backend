@@ -62,10 +62,41 @@ const userSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
-    // Keys of modules in the owner's OperatorSettings.rbac.modules
+    // Legacy: keys of modules with access (treated as full control). Superseded by modulePermissions.
     moduleAccess: {
       type: [String],
       default: [],
+    },
+    // Per-module permission level; modules not listed have no access
+    modulePermissions: {
+      type: [
+        {
+          _id: false,
+          module: { type: String, required: true, trim: true },
+          level: { type: String, enum: ['full', 'view'], required: true },
+        },
+      ],
+      default: [],
+    },
+    employeeId: {
+      type: String,
+      trim: true,
+      unique: true,
+      sparse: true,
+    },
+    avatarUrl: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    // Set when the organization owner revokes this member's access
+    accessRevoked: {
+      type: Boolean,
+      default: false,
+    },
+    accessRevokedAt: {
+      type: Date,
+      default: null,
     },
     // Security & 2FA Configuration
     twoFactorEnabled: {

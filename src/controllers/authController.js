@@ -157,6 +157,12 @@ export const login = async (req, res, next) => {
       });
     }
 
+    if (user.accessRevoked) {
+      return res.status(403).json({
+        message: 'Access to this account has been revoked. Please contact your organization administrator.',
+      });
+    }
+
     // Check role/portal match if provided by the client
     const requestedPortalOrRole = (role || portal || '').toLowerCase().trim();
     if (requestedPortalOrRole) {
@@ -243,7 +249,7 @@ export const loginVerify2FA = async (req, res, next) => {
     }
 
     const user = await User.findById(decoded.id).select('+twoFactorSecret');
-    if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
+    if (!user || user.accessRevoked || !user.twoFactorEnabled || !user.twoFactorSecret) {
       return res.status(401).json({
         success: false,
         message: '2FA authentication failed or is not active for this account',

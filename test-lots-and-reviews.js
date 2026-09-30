@@ -118,7 +118,10 @@ const createQuery = (execFn) => {
 };
 
 Lot.countDocuments = async () => mockLots.length;
+let lastLotQuery = null;
+Lot.distinct = async (field) => [...new Set(mockLots.map((l) => l[field]).filter(Boolean))];
 Lot.find = (q = {}) => createQuery(() => {
+  lastLotQuery = q;
   if (q._id && q._id.$ne) {
     return mockLots.filter((l) => String(l._id) !== String(q._id.$ne));
   }
@@ -182,6 +185,25 @@ const runTests = async () => {
   const lotsRes = createMockRes();
   await getLots({ user: operatorUser, query: {} }, lotsRes, (err) => {});
   assert(lotsRes.statusCode === 200 && lotsRes.body?.lots?.length > 0, 'Lots List: Fetches active marketplace lots');
+  assert(
+    Array.isArray(lotsRes.body?.categories) && lotsRes.body.categories.length > 0,
+    'Lots List: Returns material categories from real lot records'
+  );
+  assert(
+    lastLotQuery?.isDraft?.$ne === true && lastLotQuery?.status?.$ne === 'draft',
+    'Lots List: Vendor drafts are excluded from the marketplace query'
+  );
+
+  const specialRes = createMockRes();
+  await getLots({ user: operatorUser, query: { search: 'Soft Lead (99.97%', material: 'Refined Soft Lead Ingots' } }, specialRes, (err) => {
+    specialRes.statusCode = 500;
+  });
+  const searchSource = lastLotQuery?.$or?.[0]?.lotId?.source || '';
+  assert(
+    specialRes.statusCode === 200 && searchSource.includes('\(') &&
+      lastLotQuery.material.source === '^Refined Soft Lead Ingots$',
+    'Lots List: Search text is escaped (no 500 on special characters) and category matches exactly'
+  );
 
   // Test 2: GET /api/lots/:id (Full Lot Details + Seller Metrics)
   const lotDetailRes = createMockRes();

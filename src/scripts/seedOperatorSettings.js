@@ -65,9 +65,42 @@ const settingsData = {
 
 // Clearly-fake sample team members (example.com). Passwords are random and never printed.
 const teamMembers = [
-  { fullName: 'Alexander Pierce', jobTitle: 'Super Administrator', email: 'alexander.pierce@example.com', designationRole: 'admin' },
-  { fullName: 'Sarah Jenkins', jobTitle: 'Plant HOD', email: 'sarah.jenkins@example.com', designationRole: 'director' },
-  { fullName: 'Rajesh Kumar', jobTitle: 'Inventory Staff', email: 'rajesh.kumar@example.com', designationRole: 'staff' },
+  {
+    fullName: 'Alexander Pierce',
+    jobTitle: 'Super Administrator',
+    email: 'alexander.pierce@example.com',
+    employeeId: 'HQ-01024',
+    phoneNumber: '+1 (555) 012-9984',
+    designationRole: 'admin',
+    modulePermissions: [
+      { module: 'weighbridge_ops', level: 'full' },
+      { module: 'financial_approval', level: 'full' },
+      { module: 'audit_trail', level: 'full' },
+      { module: 'inventory', level: 'view' },
+    ],
+  },
+  {
+    fullName: 'Sarah Jenkins',
+    jobTitle: 'Plant HOD',
+    email: 'sarah.jenkins@example.com',
+    employeeId: 'HQ-01031',
+    phoneNumber: '+1 (555) 014-2270',
+    designationRole: 'director',
+    modulePermissions: [
+      { module: 'weighbridge_ops', level: 'full' },
+      { module: 'financial_approval', level: 'view' },
+      { module: 'inventory', level: 'full' },
+    ],
+  },
+  {
+    fullName: 'Rajesh Kumar',
+    jobTitle: 'Inventory Staff',
+    email: 'rajesh.kumar@example.com',
+    employeeId: 'HQ-01047',
+    phoneNumber: '+1 (555) 018-4413',
+    designationRole: 'staff',
+    modulePermissions: [{ module: 'inventory', level: 'full' }],
+  },
 ];
 
 const getArg = (name) => {
@@ -99,7 +132,7 @@ async function seedOperatorSettings() {
     for (const member of teamMembers) {
       const existing = await User.findOne({ email: member.email });
       if (existing) {
-        existing.organizationOwner = operator._id;
+        Object.assign(existing, { ...member, organizationOwner: operator._id });
         await existing.save();
         continue;
       }

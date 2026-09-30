@@ -8,6 +8,9 @@ import Message from '../models/Message.js';
 import { calculateSellerPerformance } from './vendorController.js';
 
 // Seed Initial Marketplace Lots if Database has none
+// Escape user-supplied text so it is matched literally inside a RegExp
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export const seedLotsIfEmpty = async (operatorId) => {
   try {
     const count = await Lot.countDocuments();
@@ -190,18 +193,22 @@ export const getLots = async (req, res, next) => {
     await seedLotsIfEmpty(operatorId);
 
     const { search, material, status, sort } = req.query;
-    const query = {};
 
-    if (status && status !== 'all') {
+    // Vendor drafts are never shown in the marketplace
+    const visibleQuery = { isDraft: { $ne: true }, status: { $ne: 'draft' } };
+    const query = { ...visibleQuery };
+
+    if (status && status !== 'all' && status !== 'draft') {
       query.status = status;
     }
 
+    // Category pills send an exact material value (from `categories` below)
     if (material && material !== 'all') {
-      query.material = new RegExp(material.trim(), 'i');
+      query.material = new RegExp(`^${escapeRegex(material.trim())}$`, 'i');
     }
 
-    if (search) {
-      const searchRegex = new RegExp(search.trim(), 'i');
+    if (search && search.trim()) {
+      const searchRegex = new RegExp(escapeRegex(search.trim()), 'i');
       query.$or = [
         { lotId: searchRegex },
         { title: searchRegex },
@@ -221,10 +228,16 @@ export const getLots = async (req, res, next) => {
       .populate('vendor', 'companyName vendorName location hqLocation complianceLabel complianceCertifications rating brandLogoUrl')
       .sort(sortOptions);
 
+    // Material categories currently listed in the marketplace (independent of active filters)
+    const categories = (await Lot.distinct('material', visibleQuery))
+      .filter((m) => typeof m === 'string' && m.trim())
+      .sort((a, b) => a.localeCompare(b));
+
     return res.status(200).json({
       success: true,
       count: lots.length,
       lots,
+      categories,
     });
   } catch (error) {
     next(error);
@@ -537,7 +550,7 @@ export const getMyLots = async (req, res, next) => {
     }
 
     if (search) {
-      const searchRegex = new RegExp(search.trim(), 'i');
+      const searchRegex = new RegExp(escapeRegex(search.trim()), 'i');
       query.$or = [
         { lotId: searchRegex },
         { title: searchRegex },
