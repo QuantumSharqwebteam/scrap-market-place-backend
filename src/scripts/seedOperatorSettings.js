@@ -5,8 +5,7 @@
  *   node src/scripts/seedOperatorSettings.js --email operator@example.com
  *
  * Seeds: procurement profile, material preferences, price fixing, 2FA threshold,
- * ERP integration (with a freshly generated key), RBAC matrix, whitelist entries
- * for the operator's existing vendors, and sample team member accounts.
+ * RBAC matrix, and sample team member accounts.
  *
  * Payment-term and currency dropdown options are seeded by seedListingOptions.js.
  */
@@ -17,9 +16,7 @@ import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import { connectDB } from '../config/db.js';
 import User from '../models/User.js';
-import Vendor from '../models/Vendor.js';
 import OperatorSettings from '../models/OperatorSettings.js';
-import { encrypt, generateApiKey, maskApiKey, hashValue } from '../utils/cryptoUtils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -41,7 +38,6 @@ const settingsData = {
   securityAccess: {
     twoFactorThreshold: 10000,
   },
-  erpIntegrationName: 'SAP S/4HANA v2.1.8',
   priceFixing: {
     baseMaterialRate: 500,
     marketAdjustment: 15,
@@ -144,12 +140,6 @@ async function seedOperatorSettings() {
       });
     }
 
-    // Whitelist the operator's own registered vendors (if any)
-    const vendors = await Vendor.find({ addedBy: operator._id }).limit(2);
-    const vendorWhitelisting = vendors.map((v) => ({ vendor: v._id, status: 'Preferred', addedAt: new Date() }));
-
-    const apiKey = generateApiKey('lt_live_');
-
     await OperatorSettings.findOneAndUpdate(
       { operator: operator._id },
       {
@@ -159,22 +149,12 @@ async function seedOperatorSettings() {
         securityAccess: settingsData.securityAccess,
         priceFixing: settingsData.priceFixing,
         rbac: settingsData.rbac,
-        vendorWhitelisting,
-        erpIntegration: {
-          integrationName: settingsData.erpIntegrationName,
-          apiKeyMasked: maskApiKey(apiKey),
-          apiKeyHash: hashValue(apiKey),
-          apiKeyEncrypted: encrypt(apiKey),
-          lastGeneratedAt: new Date(),
-        },
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
     console.log(`Seeded operator settings for ${operator.email}`);
     console.log(`  Team members linked: ${teamMembers.length}`);
-    console.log(`  Whitelisted vendors: ${vendorWhitelisting.length}`);
-    console.log('  ERP key generated (use "Regenerate" in the UI to obtain a copyable key).');
     await mongoose.disconnect();
     process.exit(0);
   } catch (error) {

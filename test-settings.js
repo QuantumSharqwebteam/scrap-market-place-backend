@@ -8,14 +8,11 @@ import ListingOption from './src/models/ListingOption.js';
 import {
   getSettings,
   updateSettings,
-  regenerateErpKey,
   setup2FA,
   verify2FA,
   disable2FA,
   changePassword,
   updateSecurityQuestions,
-  addWhitelistVendor,
-  removeWhitelistVendor,
   addMember,
   updateMemberPermissions,
   revokeMemberAccess,
@@ -24,7 +21,7 @@ import {
 import { protect } from './src/middleware/authMiddleware.js';
 import jwt from 'jsonwebtoken';
 import { createOrder } from './src/controllers/orderController.js';
-import { encrypt, decrypt, maskApiKey } from './src/utils/cryptoUtils.js';
+import { encrypt, decrypt } from './src/utils/cryptoUtils.js';
 
 const require = createRequire(import.meta.url);
 const { generateSync, generateSecret } = require('otplib');
@@ -173,13 +170,6 @@ OperatorSettings.findOne = (query = {}) => {
         };
       }),
     },
-    vendorWhitelisting: (s.vendorWhitelisting || []).map((item) => {
-      const vId = item.vendor?._id || item.vendor || item.vendorId;
-      return {
-        ...item,
-        vendor: memoryVendors.find((v) => v._id.toString() === vId?.toString()) || null,
-      };
-    }),
     save: async function () {
       const idx = memorySettings.findIndex((x) => x._id.toString() === this._id.toString());
       if (idx >= 0) memorySettings[idx] = { ...this };
@@ -203,7 +193,6 @@ OperatorSettings.create = async (data) => {
     materialPreferences: {},
     priceFixing: {},
     logisticsPartners: [],
-    vendorWhitelisting: [],
     rbac: { roles: [], modules: [] },
     ...data,
     save: async function () {
@@ -380,8 +369,7 @@ async function runSettingsTests() {
     assert(memorySettings.length === 0, 'Get Settings: GET does not create or seed a settings record');
     assert(
       res.body.settings.procurementProfile.facilityName === '' &&
-        res.body.settings.priceFixing.baseMaterialRate === null &&
-        res.body.settings.erpIntegration.apiKeyMasked === '',
+        res.body.settings.priceFixing.baseMaterialRate === null,
       'Get Settings: Empty values returned instead of hardcoded defaults'
     );
     assert(
@@ -536,35 +524,6 @@ async function runSettingsTests() {
     assert(dupRes.statusCode === 400, 'RBAC: Duplicate role names rejected with 400');
   }
 
-  // TEST 5: ERP API Key Regeneration (Full key returned ONLY once)
-  let generatedKey = '';
-  {
-    const req = { user: memoryUsers[0] };
-    const res = createMockRes();
-    await regenerateErpKey(req, res, () => {});
-
-    assert(res.statusCode === 200, 'ERP Key Regeneration: Returns 200 OK');
-    assert(
-      res.body.apiKey && res.body.apiKey.startsWith('lt_live_'),
-      'ERP Key Regeneration: Full key returned on generation'
-    );
-    assert(
-      res.body.apiKeyMasked.endsWith(res.body.apiKey.slice(-4).toUpperCase()),
-      'ERP Key Regeneration: Masked key matches suffix'
-    );
-    generatedKey = res.body.apiKey;
-
-    // Follow-up GET: Confirm full key is NEVER returned in GET
-    const getRes = createMockRes();
-    await getSettings(req, getRes, (err) => {
-      if (err) console.error('Error in getSettings Test 5:', err);
-    });
-    assert(
-      getRes.body && !getRes.body.settings.erpIntegration.apiKey && getRes.body.settings.erpIntegration.apiKeyMasked,
-      'Security: GET request does NOT expose plaintext ERP API key'
-    );
-  }
-
   // TEST 6: TOTP 2FA Full Lifecycle (Setup -> Invalid Code Fail -> Valid Code Enable -> Disable)
   let activeSecret = '';
   {
@@ -695,47 +654,6 @@ async function runSettingsTests() {
       aboveRes.statusCode === 403 && aboveRes.body.requires2FA === true,
       '2FA Threshold: Order above configured threshold requires 2FA code'
     );
-  }
-
-  // TEST 8: Whitelist Vendor Management (Add, Status Change, Remove)
-  {
-    // Add Vendor 2 as Restricted
-    const addReq = {
-      user: memoryUsers[0],
-      body: { vendorId: vendor2Id, status: 'Restricted' },
-    };
-    const addRes = createMockRes();
-    await addWhitelistVendor(addReq, addRes, () => {});
-
-    assert(addRes.statusCode === 200, 'Whitelist: Vendor added with 200 OK');
-    const item = addRes.body.vendorWhitelisting.find((x) => x.vendorId.toString() === vendor2Id.toString());
-    assert(item && item.status === 'Restricted', 'Whitelist: Vendor status correctly set to Restricted');
-
-    // Compliance score is calculated from real orders: 1 delivered of 2 non-cancelled = 50%
-    memoryOrders.push(
-      { _id: new mongoose.Types.ObjectId(), operator: operator1Id, vendor: vendor2Id, status: 'Delivered' },
-      { _id: new mongoose.Types.ObjectId(), operator: operator1Id, vendor: vendor2Id, status: 'Processing' },
-      { _id: new mongoose.Types.ObjectId(), operator: operator1Id, vendor: vendor2Id, status: 'Cancelled' },
-      { _id: new mongoose.Types.ObjectId(), operator: operator2Id, vendor: vendor2Id, status: 'Delivered' }
-    );
-    const scoreRes = createMockRes();
-    await addWhitelistVendor(addReq, scoreRes, () => {});
-    const scored = scoreRes.body.vendorWhitelisting.find((x) => x.vendorId.toString() === vendor2Id.toString());
-    assert(scored && scored.complianceScore === 50, 'Whitelist: Compliance score calculated from this operator orders (50%)');
-
-    // Remove Vendor 2
-    const delReq = {
-      user: memoryUsers[0],
-      params: { vendorId: vendor2Id },
-    };
-    const delRes = createMockRes();
-    await removeWhitelistVendor(delReq, delRes, (err) => {
-      if (err) console.error('Error in removeWhitelistVendor Test 8:', err);
-    });
-
-    assert(delRes.statusCode === 200, 'Whitelist: Vendor removed with 200 OK');
-    const remaining = delRes.body?.vendorWhitelisting?.find((x) => x.vendorId.toString() === vendor2Id.toString());
-    assert(!remaining, 'Whitelist: Vendor no longer present in whitelist');
   }
 
   // TEST 9: Scoping Security - Operator 2 cannot access Operator 1 Settings

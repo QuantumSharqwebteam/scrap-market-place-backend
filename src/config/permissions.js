@@ -44,8 +44,6 @@ export const PERMISSIONS = {
   SETTINGS_READ: 'settings:read',
   SETTINGS_UPDATE: 'settings:update',
   SETTINGS_2FA_MANAGE: 'settings:2fa_manage',
-  SETTINGS_ERP_MANAGE: 'settings:erp_manage',
-  SETTINGS_WHITELIST_MANAGE: 'settings:whitelist_manage',
 };
 
 /**
@@ -75,8 +73,6 @@ export const ROLE_PERMISSIONS = {
     PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.SETTINGS_UPDATE,
     PERMISSIONS.SETTINGS_2FA_MANAGE,
-    PERMISSIONS.SETTINGS_ERP_MANAGE,
-    PERMISSIONS.SETTINGS_WHITELIST_MANAGE,
   ],
 
   [ROLES.VENDOR]: [

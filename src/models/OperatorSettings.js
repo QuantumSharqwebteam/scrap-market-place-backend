@@ -31,26 +31,6 @@ const approverItemSchema = new mongoose.Schema(
   { _id: true }
 );
 
-const vendorWhitelistItemSchema = new mongoose.Schema(
-  {
-    vendor: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'Vendor',
-      required: true,
-    },
-    status: {
-      type: String,
-      enum: ['Preferred', 'Restricted', 'Neutral'],
-      default: 'Preferred',
-    },
-    addedAt: {
-      type: Date,
-      default: Date.now,
-    },
-  },
-  { _id: true }
-);
-
 const rbacRoleSchema = new mongoose.Schema(
   {
     key: {
@@ -166,7 +146,7 @@ const operatorSettingsSchema = new mongoose.Schema(
       default: [],
     },
 
-    // 5. Security & ERP Access
+    // 5. Security & Access
     securityAccess: {
       // Orders above this amount require a 2FA code (when 2FA is enabled)
       twoFactorThreshold: {
@@ -175,32 +155,6 @@ const operatorSettingsSchema = new mongoose.Schema(
         min: [0, '2FA threshold must be a positive number'],
       },
     },
-    erpIntegration: {
-      integrationName: {
-        type: String,
-        default: '',
-        trim: true,
-      },
-      apiKeyMasked: {
-        type: String,
-        default: '',
-      },
-      apiKeyHash: {
-        type: String,
-        default: '',
-        select: false, // Never returned in normal queries
-      },
-      apiKeyEncrypted: {
-        type: String,
-        default: '',
-        select: false, // Never returned in normal queries
-      },
-      lastGeneratedAt: {
-        type: Date,
-        default: null,
-      },
-    },
-
     // 6. Price Fixing
     priceFixing: {
       baseMaterialRate: {
@@ -220,13 +174,7 @@ const operatorSettingsSchema = new mongoose.Schema(
       },
     },
 
-    // 7. Vendor Whitelisting
-    vendorWhitelisting: {
-      type: [vendorWhitelistItemSchema],
-      default: [],
-    },
-
-    // 8. RBAC Permission Matrix (module x role grants)
+    // 7. RBAC Permission Matrix (module x role grants)
     rbac: {
       roles: {
         type: [rbacRoleSchema],

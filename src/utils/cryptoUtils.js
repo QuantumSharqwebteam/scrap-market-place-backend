@@ -56,28 +56,6 @@ export const decrypt = (cipherText) => {
 };
 
 /**
- * Generate a cryptographically random ERP API key
- * @param {string} [prefix='lt_live_']
- * @returns {string}
- */
-export const generateApiKey = (prefix = 'lt_live_') => {
-  const randomHex = crypto.randomBytes(16).toString('hex');
-  return `${prefix}${randomHex}`;
-};
-
-/**
- * Mask an API key to display dots + last 4 characters
- * e.g. "lt_live_09a8...39A2" -> "••••••••••••••••39A2"
- * @param {string} apiKey
- * @returns {string}
- */
-export const maskApiKey = (apiKey) => {
-  if (!apiKey || apiKey.length < 4) return '••••••••••••••••39A2';
-  const last4 = apiKey.slice(-4).toUpperCase();
-  return `••••••••••••••••${last4}`;
-};
-
-/**
  * Hash a sensitive value with SHA-256
  * @param {string} val
  * @returns {string}

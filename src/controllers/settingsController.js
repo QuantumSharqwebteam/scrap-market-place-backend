@@ -3,15 +3,11 @@ import { createRequire } from 'module';
 import mongoose from 'mongoose';
 import OperatorSettings from '../models/OperatorSettings.js';
 import User from '../models/User.js';
-import Vendor from '../models/Vendor.js';
-import Order from '../models/Order.js';
 import ListingOption from '../models/ListingOption.js';
 import { getIO } from '../socket.js';
 import {
   encrypt,
   decrypt,
-  generateApiKey,
-  maskApiKey,
   hashValue,
 } from '../utils/cryptoUtils.js';
 
@@ -32,8 +28,6 @@ const validatePasswordStrength = (password) => {
   return hasMinLength && hasUpperCase && hasNumber && hasSymbol;
 };
 
-const VENDOR_POPULATE_FIELDS =
-  'companyName vendorName licenseNumber complianceStatus complianceLabel monthlyCapacity hqLocation';
 const USER_PUBLIC_FIELDS = 'fullName jobTitle email role';
 const SETTINGS_OPTION_CATEGORIES = ['payment_terms', 'billing_currency'];
 
@@ -56,8 +50,7 @@ const findOrCreateSettings = async (operatorId) => {
 
 const loadPopulatedSettings = (settingsId) =>
   OperatorSettings.findById(settingsId)
-    .populate('approvalWorkflows.approvers.user', USER_PUBLIC_FIELDS)
-    .populate('vendorWhitelisting.vendor', VENDOR_POPULATE_FIELDS);
+    .populate('approvalWorkflows.approvers.user', USER_PUBLIC_FIELDS);
 
 /**
  * Load active dropdown options (payment terms, billing currencies) from the database
@@ -105,67 +98,6 @@ const resolveRbac = async (settings) => {
           .filter((o) => o.category === 'rbac_module')
           .map((o) => ({ key: o.value, label: o.label, grants: [] })),
   };
-};
-
-/**
- * Compliance score per vendor, calculated from this operator's real orders:
- * share of non-cancelled orders that reached Delivered or Completed.
- * Vendors with no qualifying orders get a null score.
- */
-const computeComplianceScores = async (operatorId, vendorIds = []) => {
-  if (!vendorIds.length) return {};
-
-  const rows = await Order.aggregate([
-    {
-      $match: {
-        operator: new mongoose.Types.ObjectId(String(operatorId)),
-        vendor: { $in: vendorIds.map((id) => new mongoose.Types.ObjectId(String(id))) },
-        status: { $ne: 'Cancelled' },
-      },
-    },
-    {
-      $group: {
-        _id: '$vendor',
-        total: { $sum: 1 },
-        fulfilled: {
-          $sum: { $cond: [{ $in: ['$status', ['Delivered', 'Completed']] }, 1, 0] },
-        },
-      },
-    },
-  ]);
-
-  return rows.reduce((acc, row) => {
-    acc[row._id.toString()] = row.total > 0 ? Math.round((row.fulfilled / row.total) * 100) : null;
-    return acc;
-  }, {});
-};
-
-/**
- * Format Whitelisted Vendor items with their calculated compliance score
- */
-const formatWhitelistedVendors = (items = [], complianceScores = {}) => {
-  return items
-    .filter((item) => item.vendor)
-    .map((item) => {
-      const v = item.vendor;
-      const score = complianceScores[v._id.toString()];
-      return {
-        _id: item._id,
-        vendorId: v._id,
-        companyName: v.companyName || v.vendorName,
-        licenseNumber: v.licenseNumber,
-        complianceLabel: v.complianceLabel,
-        complianceScore: score === undefined ? null : score,
-        status: item.status,
-        addedAt: item.addedAt,
-      };
-    });
-};
-
-const buildWhitelistResponse = async (operatorId, items = []) => {
-  const vendorIds = items.filter((item) => item.vendor).map((item) => item.vendor._id);
-  const scores = await computeComplianceScores(operatorId, vendorIds);
-  return formatWhitelistedVendors(items, scores);
 };
 
 const MEMBER_PROFILE_FIELDS =
@@ -217,7 +149,6 @@ const loadOrgAccounts = async (operatorId) => {
 
 /**
  * Shape a (possibly missing) settings document for API responses.
- * Never includes the ERP key hash or encrypted value.
  */
 const formatSettings = async (operatorId, settings) => {
   const s = settings || {};
@@ -256,17 +187,11 @@ const formatSettings = async (operatorId, settings) => {
     securityAccess: {
       twoFactorThreshold: s.securityAccess?.twoFactorThreshold ?? null,
     },
-    erpIntegration: {
-      integrationName: s.erpIntegration?.integrationName ?? '',
-      apiKeyMasked: s.erpIntegration?.apiKeyMasked ?? '',
-      lastGeneratedAt: s.erpIntegration?.lastGeneratedAt ?? null,
-    },
     priceFixing: {
       baseMaterialRate: s.priceFixing?.baseMaterialRate ?? null,
       marketAdjustment: s.priceFixing?.marketAdjustment ?? null,
       manualPriceOverride: Boolean(s.priceFixing?.manualPriceOverride),
     },
-    vendorWhitelisting: await buildWhitelistResponse(operatorId, s.vendorWhitelisting || []),
     rbac: {
       roles: rbac.roles.map((r) => ({ key: r.key, label: r.label })),
       modules: rbac.modules.map((m) => ({
@@ -312,11 +237,6 @@ export const getSettings = async (req, res, next) => {
     // Approver candidates: only accounts inside this operator's organization
     const orgUsers = await User.find(orgUsersFilter(operatorId)).select(USER_PUBLIC_FIELDS);
 
-    // Registered vendors for whitelist selection (scoped to this operator)
-    const allVendors = await Vendor.find({ addedBy: operatorId }).select(
-      'companyName vendorName licenseNumber complianceLabel complianceStatus'
-    );
-
     // Fresh user security details
     const currentUser = await User.findById(operatorId).select('+twoFactorEnabled securityQuestions');
 
@@ -340,12 +260,6 @@ export const getSettings = async (req, res, next) => {
         email: u.email,
         role: u.role,
       })),
-      availableVendors: allVendors.map((v) => ({
-        _id: v._id,
-        companyName: v.companyName || v.vendorName,
-        licenseNumber: v.licenseNumber,
-        complianceLabel: v.complianceLabel,
-      })),
     });
   } catch (error) {
     next(error);
@@ -367,7 +281,6 @@ export const updateSettings = async (req, res, next) => {
       logisticsPartners,
       securityAccess,
       priceFixing,
-      vendorWhitelisting,
       rbac,
     } = req.body;
 
@@ -524,30 +437,7 @@ export const updateSettings = async (req, res, next) => {
       }
     }
 
-    // 7. Validate & Update Whitelist
-    if (Array.isArray(vendorWhitelisting)) {
-      const validatedWhitelist = [];
-      for (const item of vendorWhitelisting) {
-        const vendorId = item.vendorId || item.vendor?._id || item.vendor;
-        if (!mongoose.Types.ObjectId.isValid(vendorId)) {
-          return res.status(400).json({ message: `Invalid vendor ID in whitelist: ${vendorId}` });
-        }
-
-        const vendorDoc = await Vendor.findOne({ _id: vendorId, addedBy: operatorId });
-        if (!vendorDoc) {
-          return res.status(400).json({ message: `Whitelisted vendor not found in your organization: ${vendorId}` });
-        }
-
-        validatedWhitelist.push({
-          vendor: vendorDoc._id,
-          status: item.status === 'Restricted' ? 'Restricted' : 'Preferred',
-          addedAt: item.addedAt || new Date(),
-        });
-      }
-      settings.vendorWhitelisting = validatedWhitelist;
-    }
-
-    // 8. Validate & Update RBAC Permission Matrix
+    // 7. Validate & Update RBAC Permission Matrix
     if (rbac) {
       const currentRbac = await resolveRbac(settings);
       const currentModules = currentRbac.modules;
@@ -598,41 +488,6 @@ export const updateSettings = async (req, res, next) => {
       success: true,
       message: 'Operator settings saved successfully',
       settings: await formatSettings(operatorId, updated),
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/**
- * @desc    Regenerate ERP API Key (Full key returned ONCE only)
- * @route   POST /api/settings/erp-key/regenerate
- * @access  Private (Operator)
- */
-export const regenerateErpKey = async (req, res, next) => {
-  try {
-    const operatorId = req.user._id;
-    const settings = await findOrCreateSettings(operatorId);
-
-    const newKey = generateApiKey('lt_live_');
-    const masked = maskApiKey(newKey);
-
-    settings.erpIntegration = {
-      integrationName: settings.erpIntegration?.integrationName || '',
-      apiKeyMasked: masked,
-      apiKeyEncrypted: encrypt(newKey),
-      apiKeyHash: hashValue(newKey),
-      lastGeneratedAt: new Date(),
-    };
-
-    await settings.save();
-
-    return res.status(200).json({
-      success: true,
-      message: 'New ERP API key generated successfully. Copy it now, as it will not be shown in full again.',
-      apiKey: newKey, // Plain text returned only on generation
-      apiKeyMasked: masked,
-      lastGeneratedAt: settings.erpIntegration.lastGeneratedAt,
     });
   } catch (error) {
     next(error);
@@ -846,98 +701,6 @@ export const updateSecurityQuestions = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       message: 'Security questions updated successfully',
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/**
- * @desc    Add / Update Whitelisted Vendor status
- * @route   POST /api/settings/whitelist/vendor
- * @access  Private (Operator)
- */
-export const addWhitelistVendor = async (req, res, next) => {
-  try {
-    const operatorId = req.user._id;
-    const { vendorId, status = 'Preferred' } = req.body;
-
-    if (!vendorId || !mongoose.Types.ObjectId.isValid(vendorId)) {
-      return res.status(400).json({ message: 'Valid Vendor ID is required' });
-    }
-
-    const vendorDoc = await Vendor.findOne({ _id: vendorId, addedBy: operatorId });
-    if (!vendorDoc) {
-      return res.status(404).json({ message: 'Vendor not found in your organization' });
-    }
-
-    const settings = await findOrCreateSettings(operatorId);
-
-    const existingIdx = settings.vendorWhitelisting.findIndex(
-      (item) => (item.vendor?._id || item.vendor).toString() === vendorId.toString()
-    );
-
-    const validStatus = status === 'Restricted' ? 'Restricted' : 'Preferred';
-
-    if (existingIdx >= 0) {
-      settings.vendorWhitelisting[existingIdx].status = validStatus;
-    } else {
-      settings.vendorWhitelisting.push({
-        vendor: vendorDoc._id,
-        status: validStatus,
-        addedAt: new Date(),
-      });
-    }
-
-    await settings.save();
-
-    const updated = await OperatorSettings.findById(settings._id).populate(
-      'vendorWhitelisting.vendor',
-      VENDOR_POPULATE_FIELDS
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: `Vendor added to ${validStatus} list`,
-      vendorWhitelisting: await buildWhitelistResponse(operatorId, updated.vendorWhitelisting),
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-/**
- * @desc    Remove vendor from whitelist
- * @route   DELETE /api/settings/whitelist/vendor/:vendorId
- * @access  Private (Operator)
- */
-export const removeWhitelistVendor = async (req, res, next) => {
-  try {
-    const operatorId = req.user._id;
-    const { vendorId } = req.params;
-
-    let settings = await OperatorSettings.findOne({ operator: operatorId });
-    if (!settings) {
-      return res.status(404).json({ message: 'Settings not found' });
-    }
-
-    settings.vendorWhitelisting = settings.vendorWhitelisting.filter(
-      (item) =>
-        (item.vendor?._id || item.vendor)?.toString() !== vendorId.toString() &&
-        (item._id ? item._id.toString() !== vendorId.toString() : true)
-    );
-
-    await settings.save();
-
-    const updated = await OperatorSettings.findById(settings._id).populate(
-      'vendorWhitelisting.vendor',
-      VENDOR_POPULATE_FIELDS
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: 'Vendor removed from whitelist',
-      vendorWhitelisting: await buildWhitelistResponse(operatorId, updated.vendorWhitelisting),
     });
   } catch (error) {
     next(error);
