@@ -22,6 +22,7 @@ import dns from 'dns';
 import User from '../models/User.js';
 import Vendor from '../models/Vendor.js';
 import Order from '../models/Order.js';
+import Bid from '../models/Bid.js';
 
 export const SEED_TAG = '[SEED_ORDERS]';
 
@@ -257,6 +258,38 @@ export const buildOrderSpecs = ({ operatorId, vendorIds, buyerName = '', now = n
   });
 };
 
+// How many Processing orders also get an open request waiting on the vendor (to test Approve / Counter / Decline)
+export const OPEN_REQUEST_COUNT = 3;
+
+/**
+ * Pure builder: open requests (pending, vendor's turn) for the first few Processing orders.
+ * Each one mirrors its order's material, quantity and total.
+ */
+export const buildOpenRequestSpecs = (orderSpecs, count = OPEN_REQUEST_COUNT) =>
+  orderSpecs
+    .filter((o) => o.status === 'Processing')
+    .slice(0, count)
+    .map((o) => ({
+      orderId: o.orderId,
+      bid: {
+        vendor: o.vendor,
+        operator: o.operator,
+        lotId: o.batchId,
+        batchTitle: `${o.quantity} MT ${o.commodity}`,
+        material: o.commodity,
+        quantityMT: o.quantity,
+        unitPricePerKg: Number((o.value / (o.quantity * 1000)).toFixed(2)),
+        amount: o.value,
+        currency: o.currency,
+        proposedBy: 'operator',
+        lastActionBy: 'operator',
+        status: 'pending',
+        currentTurn: 'vendor',
+        notes: `${SEED_TAG} Open request for ${o.orderId}`,
+        isSeedData: true,
+      },
+    }));
+
 const getArg = (name) => {
   const idx = process.argv.indexOf(`--${name}`);
   return idx >= 0 ? process.argv[idx + 1] : undefined;
@@ -318,6 +351,12 @@ const run = async () => {
         notes: { $regex: /^\[SEED_ORDERS\]/ },
       });
       console.log(`Removed ${result.deletedCount} seeded order(s).`);
+      const bidResult = await Bid.deleteMany({
+        operator: operator._id,
+        isSeedData: true,
+        notes: { $regex: /^\[SEED_ORDERS\]/ },
+      });
+      console.log(`Removed ${bidResult.deletedCount} seeded open request(s).`);
       return;
     }
 
@@ -368,6 +407,17 @@ const run = async () => {
       if (existing) updated += 1;
       else created += 1;
     }
+
+    // Open requests (pending, vendor's turn) linked to a few Processing orders. Created once: re-running
+    // never resets a request that has since been answered.
+    let requestsCreated = 0;
+    for (const { orderId, bid: bidSpec } of buildOpenRequestSpecs(specs.filter((x) => !skipped.includes(x.orderId)))) {
+      const existingBid = await Bid.findOne({ operator: bidSpec.operator, vendor: bidSpec.vendor, lotId: bidSpec.lotId, isSeedData: true });
+      const bid = existingBid || (await Bid.create(bidSpec));
+      if (!existingBid) requestsCreated += 1;
+      await Order.updateOne({ orderId }, { $set: { bid: bid._id } }, { timestamps: false });
+    }
+    console.log(`Open requests waiting on the vendor: ${requestsCreated} created.`);
 
     console.log(`Created ${created}, refreshed ${updated}, skipped ${skipped.length} order(s).`);
     if (skipped.length) {

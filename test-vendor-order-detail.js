@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Lot from './src/models/Lot.js';
 import Order from './src/models/Order.js';
 import Bid from './src/models/Bid.js';
+import Conversation from './src/models/Conversation.js';
 import { getVendorOrderDetail, respondToOrderApproval } from './src/controllers/vendorPortalController.js';
 
 process.env.NODE_ENV = 'test';
@@ -117,6 +118,34 @@ assert((await call(getVendorOrderDetail, { params: { id: order._id.toString() } 
 {
   const res = await call(respondToOrderApproval, { params: { id: counteredBid._id.toString() }, body: { action: 'approve' }, vendorId, user: { _id: oid() }, vendor: {} });
   assert(res.statusCode === 400 && /buyer's turn/.test(res.body.message), "A vendor cannot approve while it is the buyer's turn (400)");
+}
+
+// Counter offer with a revised quantity, and a decline with a reason
+{
+  const fresh = () => ({ _id: oid(), vendor: vendorId, operator, lotId: '#LOT-9', quantityMT: 100, unitPricePerKg: 121, amount: 12100000, status: 'pending', currentTurn: 'vendor', save: async function () { return this; } });
+  let current = fresh();
+  Bid.findOne = () => chain(current);
+  Conversation.findOne = async () => null;
+  const respond = (body) => call(respondToOrderApproval, { params: { id: current._id.toString() }, body, vendorId, user: { _id: oid() }, vendor: {} });
+
+  let res = await respond({ action: 'counter', counterPrice: 118, counterQuantity: 150 });
+  assert(res.statusCode === 400 && current.quantityMT === 100, 'A counter cannot offer more than the buyer asked for (400, bid unchanged)');
+  res = await respond({ action: 'counter', counterPrice: 118, counterQuantity: 0 });
+  assert(res.statusCode === 400, 'A counter quantity of zero is refused (400)');
+
+  res = await respond({ action: 'counter', counterPrice: 118, counterQuantity: 80, notes: 'Delivery in 10 days' });
+  assert(
+    res.statusCode === 200 && current.quantityMT === 80 && current.amount === 9440000 && current.status === 'countered' && current.currentTurn === 'operator' && current.notes === 'Delivery in 10 days',
+    'A valid counter updates rate, quantity and total, and passes the turn to the buyer'
+  );
+
+  current = fresh();
+  res = await respond({ action: 'counter', counterPrice: 118 });
+  assert(res.statusCode === 200 && current.quantityMT === 100 && current.amount === 11800000, 'A counter without a quantity keeps the requested quantity');
+
+  current = fresh();
+  res = await respond({ action: 'reject', notes: 'Stock already committed' });
+  assert(res.statusCode === 200 && current.status === 'declined' && current.declineReason === 'Stock already committed' && current.currentTurn === null, 'Declining records the reason and closes the request');
 }
 
 console.log(`\n📊 Final Results: ${passed} Passed, ${failed} Failed\n`);

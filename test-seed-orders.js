@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import Order from './src/models/Order.js';
-import { buildOrderSpecs, SEED_TAG } from './src/scripts/seedOrders.js';
+import { buildOrderSpecs, buildOpenRequestSpecs, SEED_TAG } from './src/scripts/seedOrders.js';
 
 let passed = 0;
 let failed = 0;
@@ -126,6 +126,19 @@ assert(allSpecs.every((s) => s.paymentTerms) && allSpecs.filter((s) => s.status 
 assert(allSpecs.every((s) => s.buyerProfile.name === 'Test Operator' && s.buyerProfile.hq && s.buyerProfile.bio), 'Orders carry the buyer details');
 const enrichedDoc = new Order(allSpecs[0]);
 assert(!enrichedDoc.validateSync(), 'Enriched orders pass schema validation');
+
+// Open requests for testing the vendor's Approve / Counter / Decline actions
+const openRequests = buildOpenRequestSpecs(allSpecs);
+assert(openRequests.length === 3 && openRequests.every((r) => allSpecs.find((o) => o.orderId === r.orderId).status === 'Processing'), 'Three Processing orders get an open request');
+assert(openRequests.every((r) => r.bid.status === 'pending' && r.bid.currentTurn === 'vendor' && r.bid.isSeedData === true), 'Open requests are pending, waiting on the vendor, and flagged as seed data');
+assert(
+  openRequests.every((r) => {
+    const o = allSpecs.find((x) => x.orderId === r.orderId);
+    return String(r.bid.vendor) === String(o.vendor) && r.bid.quantityMT === o.quantity && r.bid.amount === o.value && r.bid.material === o.commodity;
+  }),
+  'Each open request mirrors its order (vendor, material, quantity, total)'
+);
+assert(openRequests.every((r) => r.bid.notes.startsWith(SEED_TAG)), 'Open requests carry the seed tag used by --clean');
 
 let threw = false;
 try {

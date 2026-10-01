@@ -503,7 +503,7 @@ export const respondToOrderApproval = async (req, res, next) => {
     }
 
     const { id } = req.params;
-    const { action, counterPrice, notes } = req.body; // action: 'approve' | 'counter' | 'reject'
+    const { action, counterPrice, counterQuantity, notes } = req.body; // action: 'approve' | 'counter' | 'reject'
 
     const bid = await Bid.findOne({ _id: id, vendor: req.vendorId });
     if (!bid) {
@@ -541,6 +541,18 @@ export const respondToOrderApproval = async (req, res, next) => {
     } else if (action === 'counter') {
       if (!counterPrice || Number(counterPrice) <= 0) {
         return res.status(400).json({ success: false, message: 'Please provide a valid counter price per kg' });
+      }
+
+      // The seller may offer less than the buyer asked for, never more
+      if (counterQuantity !== undefined && counterQuantity !== null && counterQuantity !== '') {
+        const newQuantity = Number(counterQuantity);
+        if (!(newQuantity > 0) || newQuantity > bid.quantityMT) {
+          return res.status(400).json({
+            success: false,
+            message: `Revised quantity must be more than 0 and at most the ${bid.quantityMT} MT requested.`,
+          });
+        }
+        bid.quantityMT = newQuantity;
       }
 
       const newRate = Number(counterPrice);
@@ -581,6 +593,9 @@ export const respondToOrderApproval = async (req, res, next) => {
       });
     } else if (action === 'reject') {
       bid.status = 'declined';
+      bid.currentTurn = null;
+      bid.lastActionBy = 'vendor';
+      bid.declineReason = String(notes || '').slice(0, 500);
       bid.notes = notes || 'Declined by vendor.';
       await bid.save();
 
