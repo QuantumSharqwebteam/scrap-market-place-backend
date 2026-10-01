@@ -436,9 +436,9 @@ const runTests = async () => {
   assert(
     orderMessages.length === 2 &&
     orderMessages[0].type === 'text' &&
-    orderMessages[0].content.includes('40 MT') && orderMessages[0].content.includes('$1.95/kg') &&
+    orderMessages[0].content.includes('40 MT') && orderMessages[0].content.includes('₹1.95/kg') &&
     orderMessages[1].type === 'bid_received' &&
-    orderMessages[1].content === 'NEW ORDER RECEIVED: $78,000.00 USD' &&
+    orderMessages[1].content === 'NEW ORDER RECEIVED: ₹78,000.00 INR' &&
     orderMessages.every((m) => m.senderRole === 'operator' && m.senderName && m.sender),
     'Place Order: Posts the opening message and the "NEW ORDER RECEIVED" banner into the seller thread'
   );

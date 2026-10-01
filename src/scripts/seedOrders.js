@@ -1,5 +1,5 @@
 /**
- * Seed ~30 sample orders for ONE operator (local testing only — pagination, filters, dashboards).
+ * Seed ~60 sample orders for ONE operator (local testing only — pagination, filters, dashboards).
  *
  * Usage (from /backend):
  *   npm run seed:orders -- --email operator@example.com   seed / refresh the sample orders
@@ -7,7 +7,7 @@
  *
  * - --email may be omitted when the database has exactly one operator account.
  * - Orders are attached to that operator's own vendors (add vendors first).
- * - Idempotent: orders are keyed by order ID (#ORD-1001 ... #ORD-1030) and tagged in `notes`,
+ * - Idempotent: orders are keyed by order ID (#ORD-1001 ... #ORD-1060) and tagged in `notes`,
  *   so re-running updates them in place instead of duplicating, and --clean only removes seeded rows.
  *   Existing orders that already use one of these IDs are never overwritten.
  * - Refuses to run when NODE_ENV or the database name looks like production.
@@ -26,14 +26,14 @@ export const SEED_TAG = '[SEED_ORDERS]';
 // Orders created by this script: #ORD-1001 ... #ORD-1030
 const FIRST_ORDER_NUMBER = 1001;
 
-// Commodity -> indicative price per kg (USD), used to compute realistic order values
+// Commodity -> indicative price per kg (INR), used to compute realistic order values
 const COMMODITIES = [
-  { name: 'Lead Scrap & VRLA Cells', pricePerKg: 1.92, purity: 96.5 },
-  { name: 'Lead-Acid Batteries', pricePerKg: 1.78, purity: 98.5 },
-  { name: 'Soft Lead Ingots (99.97%)', pricePerKg: 2.15, purity: 99.97 },
-  { name: 'Automotive Battery Scrap', pricePerKg: 1.65, purity: 94.0 },
-  { name: 'Industrial Gel Packs', pricePerKg: 2.1, purity: 97.8 },
-  { name: 'Refined Lead Bullion', pricePerKg: 2.31, purity: 99.9 },
+  { name: 'Lead Scrap & VRLA Cells', pricePerKg: 165, purity: 96.5 },
+  { name: 'Lead-Acid Batteries', pricePerKg: 150, purity: 98.5 },
+  { name: 'Soft Lead Ingots (99.97%)', pricePerKg: 185, purity: 99.97 },
+  { name: 'Automotive Battery Scrap', pricePerKg: 140, purity: 94.0 },
+  { name: 'Industrial Gel Packs', pricePerKg: 178, purity: 97.8 },
+  { name: 'Refined Lead Bullion', pricePerKg: 196, purity: 99.9 },
 ];
 
 const QUANTITIES_MT = [45, 22, 15, 12.8, 30, 18, 25, 40, 8.5, 35];
@@ -76,6 +76,18 @@ const DESTINATION_ADDRESSES = ['1902 Industrial Way, Allentown, PA', '640 Foundr
 
 const DAY = 24 * 60 * 60 * 1000;
 
+// Older orders for the Purchase History page: spread over Feb 2023 - Aug 2026
+// (mostly completed, some cancelled, and the most recent few still moving)
+const HISTORY_START = new Date('2023-02-01T12:00:00Z');
+const HISTORY_END = new Date('2026-08-15T12:00:00Z');
+const HISTORY_STATUSES = [
+  ...Array.from({ length: 26 }, (_, k) => ['Completed', 'Completed', 'Delivered', 'Completed', 'Cancelled'][k % 5]),
+  'On the Way',
+  'Dispatched',
+  'On the Way',
+  'Dispatched',
+];
+
 /**
  * Pure builder (no database access): returns the order specs for the given operator / vendors.
  * @param {Object} options
@@ -101,11 +113,23 @@ export const buildOrderSpecs = ({ operatorId, vendorIds, buyerName = '', now = n
     }
   }
 
-  return statuses.map((status, i) => {
+  const activeCount = statuses.length;
+  const allStatuses = [...statuses, ...HISTORY_STATUSES];
+
+  return allStatuses.map((status, i) => {
+    const isHistory = i >= activeCount;
     const commodity = COMMODITIES[i % COMMODITIES.length];
     const quantity = QUANTITIES_MT[i % QUANTITIES_MT.length];
-    const expectedDate = new Date(`${EXPECTED_DATES[i % EXPECTED_DATES.length]}T12:00:00Z`);
-    const createdAt = new Date(now.getTime() - (STATUS_PLAN.length - i) * 1.5 * DAY);
+    const historyIndex = i - activeCount;
+    const createdAt = isHistory
+      ? new Date(
+          HISTORY_START.getTime() +
+            (historyIndex * (HISTORY_END.getTime() - HISTORY_START.getTime())) / (HISTORY_STATUSES.length - 1)
+        )
+      : new Date(now.getTime() - (STATUS_PLAN.length - i) * 1.5 * DAY);
+    const expectedDate = isHistory
+      ? new Date(createdAt.getTime() + 7 * DAY)
+      : new Date(`${EXPECTED_DATES[i % EXPECTED_DATES.length]}T12:00:00Z`);
     const value = Number((quantity * 1000 * commodity.pricePerKg).toFixed(2));
 
     const spec = {
@@ -120,19 +144,19 @@ export const buildOrderSpecs = ({ operatorId, vendorIds, buyerName = '', now = n
       status,
       expectedDate,
       value,
-      currency: 'USD',
+      currency: 'INR',
       batchId: `LT-BAT-${9000 + i}`,
       grade: GRADES[i % GRADES.length],
       packingDetails: PACKING[i % PACKING.length],
       destinationAddress: DESTINATION_ADDRESSES[i % DESTINATION_ADDRESSES.length],
       arrivalWindowStart: expectedDate,
       arrivalWindowEnd: new Date(expectedDate.getTime() + 2.5 * 60 * 60 * 1000),
-      notes: `${SEED_TAG} Sample order for pagination testing`,
+      notes: `${SEED_TAG} Sample order for pagination and purchase history testing`,
       createdAt,
       trackingHistory: [{ status: 'Order Placed', note: 'Order created', timestamp: createdAt }],
     };
 
-    if (status !== 'Processing' && status !== 'Awaiting Docs') {
+    if (status !== 'Processing' && status !== 'Awaiting Docs' && status !== 'Cancelled') {
       Object.assign(spec, CARRIERS[i % CARRIERS.length]);
       spec.purityVerifiedAt = new Date(createdAt.getTime() + 1 * DAY);
       spec.pickupScheduledAt = new Date(createdAt.getTime() + 1.5 * DAY);
@@ -142,7 +166,7 @@ export const buildOrderSpecs = ({ operatorId, vendorIds, buyerName = '', now = n
         { status: 'Pickup Scheduled', note: 'Carrier booked', timestamp: spec.pickupScheduledAt }
       );
     }
-    if (status === 'On the Way' || status === 'Delivered') {
+    if (status === 'On the Way' || status === 'Delivered' || status === 'Completed') {
       spec.inTransitAt = new Date(createdAt.getTime() + 3 * DAY);
       spec.currentLocation = TRANSIT_LOCATIONS[i % TRANSIT_LOCATIONS.length];
       spec.trackingHistory.push({
@@ -152,7 +176,14 @@ export const buildOrderSpecs = ({ operatorId, vendorIds, buyerName = '', now = n
         timestamp: spec.inTransitAt,
       });
     }
-    if (status === 'Delivered') {
+    if (status === 'Cancelled') {
+      spec.trackingHistory.push({
+        status: 'Cancelled',
+        note: 'Order cancelled before dispatch',
+        timestamp: new Date(createdAt.getTime() + 1 * DAY),
+      });
+    }
+    if (status === 'Delivered' || status === 'Completed') {
       spec.deliveredAt = new Date(createdAt.getTime() + 5 * DAY);
       spec.trackingHistory.push({ status: 'Delivered', note: 'Delivery confirmed', timestamp: spec.deliveredAt });
     }

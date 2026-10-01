@@ -25,9 +25,9 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 const settingsData = {
   procurementProfile: {
     facilityName: 'Apex Recycling Plant - West Coast',
-    procurementLimit: 250000,
+    procurementLimit: 2500000,
     defaultPaymentTerms: 'Net 30',
-    billingCurrency: 'USD',
+    billingCurrency: 'INR',
   },
   materialPreferences: {
     minimumPurity: 99.97,
@@ -36,7 +36,7 @@ const settingsData = {
     lowStockThreshold: 200,
   },
   securityAccess: {
-    twoFactorThreshold: 10000,
+    twoFactorThreshold: 500000,
   },
   priceFixing: {
     baseMaterialRate: 500,

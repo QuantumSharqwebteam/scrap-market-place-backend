@@ -9,6 +9,7 @@ import ListingOption from '../models/ListingOption.js';
 import { uploadBufferToS3, deleteObjectFromS3 } from '../services/s3Service.js';
 import { LOT_PHOTO_TYPES, MAX_LOT_PHOTO_SIZE } from '../middleware/uploadMiddleware.js';
 import User from '../models/User.js';
+import { formatINR, formatRate } from '../utils/currency.js';
 import { emitToConversation, emitToUser } from '../socket.js';
 
 // Seed Initial Marketplace Lots if Database has none
@@ -58,12 +59,12 @@ export const seedLotsIfEmpty = async (operatorId) => {
           'https://images.unsplash.com/photo-1504917599217-d4dc5ebe6122?auto=format&fit=crop&w=800&q=80',
           'https://images.unsplash.com/photo-1581092335397-9583fe92d232?auto=format&fit=crop&w=800&q=80',
         ],
-        pricePerKg: 1.92,
+        pricePerKg: 165,
         priceChangePercentage: 2.4,
         priceHistory: [
-          { date: new Date(Date.now() - 14 * 24 * 3600 * 1000), price: 1.84 },
-          { date: new Date(Date.now() - 7 * 24 * 3600 * 1000), price: 1.88 },
-          { date: new Date(), price: 1.92 },
+          { date: new Date(Date.now() - 14 * 24 * 3600 * 1000), price: 158 },
+          { date: new Date(Date.now() - 7 * 24 * 3600 * 1000), price: 162 },
+          { date: new Date(), price: 165 },
         ],
         quantity: 40.0,
         unit: 'MT',
@@ -97,11 +98,11 @@ export const seedLotsIfEmpty = async (operatorId) => {
           'https://images.unsplash.com/photo-1504917599217-d4dc5ebe6122?auto=format&fit=crop&w=1000&q=80',
           'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=800&q=80',
         ],
-        pricePerKg: 2.31,
+        pricePerKg: 199,
         priceChangePercentage: 1.8,
         priceHistory: [
-          { date: new Date(Date.now() - 7 * 24 * 3600 * 1000), price: 2.27 },
-          { date: new Date(), price: 2.31 },
+          { date: new Date(Date.now() - 7 * 24 * 3600 * 1000), price: 195 },
+          { date: new Date(), price: 199 },
         ],
         quantity: 120.0,
         unit: 'MT',
@@ -131,11 +132,11 @@ export const seedLotsIfEmpty = async (operatorId) => {
         photos: [
           'https://images.unsplash.com/photo-1578575437130-527eed3abbec?auto=format&fit=crop&w=1000&q=80',
         ],
-        pricePerKg: 1.85,
+        pricePerKg: 159,
         priceChangePercentage: -0.5,
         priceHistory: [
-          { date: new Date(Date.now() - 7 * 24 * 3600 * 1000), price: 1.86 },
-          { date: new Date(), price: 1.85 },
+          { date: new Date(Date.now() - 7 * 24 * 3600 * 1000), price: 160 },
+          { date: new Date(), price: 159 },
         ],
         quantity: 22.0,
         unit: 'MT',
@@ -619,7 +620,7 @@ export const placeLotOffer = async (req, res, next) => {
     }
 
     const totalVal = Number((qty * 1000 * rate).toFixed(2));
-    const totalLabel = totalVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const totalLabel = formatINR(totalVal);
     const cleanNotes = (notes || '').trim() || `Direct order placed on Lot ${lot.lotId}`;
     const operatorName = req.user.fullName || 'Operator';
 
@@ -634,7 +635,7 @@ export const placeLotOffer = async (req, res, next) => {
       quantityMT: qty,
       unitPricePerKg: rate,
       amount: totalVal,
-      currency: 'USD',
+      currency: 'INR',
       status: 'pending',
       currentTurn: 'vendor',
       lastActionBy: 'operator',
@@ -657,7 +658,7 @@ export const placeLotOffer = async (req, res, next) => {
       senderRole: 'operator',
       senderName: operatorName,
       type: 'text',
-      content: `We've reviewed your listing for ${qty} MT of ${lot.material}. We are placing an order at $${rate.toFixed(2)}/kg ($${totalLabel} USD total).`,
+      content: `We've reviewed your listing for ${qty} MT of ${lot.material}. We are placing an order at ${formatRate(rate)} (${totalLabel} INR total).`,
       readBy: [operatorId],
     });
     const bannerMessage = await Message.create({
@@ -666,7 +667,7 @@ export const placeLotOffer = async (req, res, next) => {
       senderRole: 'operator',
       senderName: operatorName,
       type: 'bid_received',
-      content: `NEW ORDER RECEIVED: $${totalLabel} USD`,
+      content: `NEW ORDER RECEIVED: ${totalLabel} INR`,
       bid: bid._id,
       readBy: [operatorId],
     });

@@ -116,7 +116,7 @@ const run = async () => {
       batchTitle: lotAX9044.title || `${lotAX9044.lotId} - ${lotAX9044.quantity} MT ${lotAX9044.material}`,
       material: lotAX9044.material || 'Mixed VRLA & Industrial Lead Scrap',
       quantityMT: lotAX9044.quantity || 40,
-      unitPricePerKg: lotAX9044.pricePerKg || 1.92,
+      unitPricePerKg: lotAX9044.pricePerKg || 165,
       operator: jimmy._id,
       vendor: lotAX9044.vendor?._id || lotAX9044.vendor,
       status: 'pending',
@@ -126,9 +126,9 @@ const run = async () => {
       history: [
         {
           proposedBy: 'vendor',
-          unitPricePerKg: lotAX9044.pricePerKg || 1.92,
+          unitPricePerKg: lotAX9044.pricePerKg || 165,
           quantityMT: lotAX9044.quantity || 40,
-          amount: calcTotal(lotAX9044.quantity || 40, lotAX9044.pricePerKg || 1.92),
+          amount: calcTotal(lotAX9044.quantity || 40, lotAX9044.pricePerKg || 165),
           notes: 'Standard spot listing rate',
           createdAt: new Date(Date.now() - 3600000 * 4),
         },
@@ -136,7 +136,7 @@ const run = async () => {
     };
 
     // Deal 2: Operator's turn (vendor counter-offered to operator) -> YOUR TURN
-    const deal2VendorRate = (lotAP8720.pricePerKg || 1.95) + 0.05;
+    const deal2VendorRate = (lotAP8720.pricePerKg || 168) + 4;
     const deal2Specs = {
       seedIdentifier: 'DEAL-SEED-OP-2',
       lot: lotAP8720._id,
@@ -154,9 +154,9 @@ const run = async () => {
       history: [
         {
           proposedBy: 'operator',
-          unitPricePerKg: 1.88,
+          unitPricePerKg: 162,
           quantityMT: lotAP8720.quantity || 45,
-          amount: calcTotal(lotAP8720.quantity || 45, 1.88),
+          amount: calcTotal(lotAP8720.quantity || 45, 162),
           notes: 'Initial procurement counter offer',
           createdAt: new Date(Date.now() - 3600000 * 24),
         },
@@ -172,7 +172,7 @@ const run = async () => {
     };
 
     // Deal 3: Vendor's turn (operator countered, pending vendor response) -> PENDING VENDOR
-    const deal3OperatorRate = 2.31;
+    const deal3OperatorRate = 199;
     const deal3Qty = lotAX9880.quantity || 120;
     const deal3Specs = {
       seedIdentifier: 'DEAL-SEED-OP-3',
@@ -187,14 +187,14 @@ const run = async () => {
       status: 'countered',
       currentTurn: 'vendor',
       lastActionBy: 'operator',
-      notes: `${SEED_TAG} Counter offer sent by Jimmy: $2,310/MT. Awaiting vendor response.`,
+      notes: `${SEED_TAG} Counter offer sent by Jimmy: ₹1,99,000/MT. Awaiting vendor response.`,
       history: [
         {
           proposedBy: 'vendor',
-          unitPricePerKg: 2.45,
+          unitPricePerKg: 211,
           quantityMT: deal3Qty,
-          amount: calcTotal(deal3Qty, 2.45),
-          notes: 'Original asking price $2.45/kg',
+          amount: calcTotal(deal3Qty, 211),
+          notes: 'Original asking price ₹211/kg',
           createdAt: new Date(Date.now() - 3600000 * 48),
         },
         {
@@ -202,7 +202,7 @@ const run = async () => {
           unitPricePerKg: deal3OperatorRate,
           quantityMT: deal3Qty,
           amount: calcTotal(deal3Qty, deal3OperatorRate),
-          notes: 'Target contract rate $2,310/MT',
+          notes: 'Target contract rate ₹1,99,000/MT',
           createdAt: new Date(Date.now() - 3600000 * 6),
         },
       ],
@@ -216,7 +216,7 @@ const run = async () => {
       batchTitle: lotAX8795.title || `${lotAX8795.lotId} - ${lotAX8795.quantity} MT ${lotAX8795.material}`,
       material: lotAX8795.material || 'Drained Automotive Lead-Acid Batteries',
       quantityMT: lotAX8795.quantity || 22,
-      unitPricePerKg: lotAX8795.pricePerKg || 1.85,
+      unitPricePerKg: lotAX8795.pricePerKg || 159,
       operator: jimmy._id,
       vendor: lotAX8795.vendor?._id || lotAX8795.vendor,
       status: 'declined',
@@ -227,9 +227,9 @@ const run = async () => {
       history: [
         {
           proposedBy: 'vendor',
-          unitPricePerKg: lotAX8795.pricePerKg || 1.85,
+          unitPricePerKg: lotAX8795.pricePerKg || 159,
           quantityMT: lotAX8795.quantity || 22,
-          amount: calcTotal(lotAX8795.quantity || 22, lotAX8795.pricePerKg || 1.85),
+          amount: calcTotal(lotAX8795.quantity || 22, lotAX8795.pricePerKg || 159),
           notes: 'Listing offer',
           createdAt: new Date(Date.now() - 3600000 * 72),
         },
@@ -259,7 +259,7 @@ const run = async () => {
         quantityMT: spec.quantityMT,
         unitPricePerKg: spec.unitPricePerKg,
         amount: calculatedAmount,
-        currency: 'USD',
+        currency: 'INR',
         status: spec.status,
         currentTurn: spec.currentTurn,
         lastActionBy: spec.lastActionBy,
@@ -273,10 +273,10 @@ const run = async () => {
 
       if (existing) {
         await Bid.findByIdAndUpdate(existing._id, payload);
-        console.log(`[Updated] ${spec.lotId} -> Status: ${spec.status}, Turn: ${spec.currentTurn || 'none'}, Amount: $${calculatedAmount.toLocaleString()}`);
+        console.log(`[Updated] ${spec.lotId} -> Status: ${spec.status}, Turn: ${spec.currentTurn || 'none'}, Amount: ₹${calculatedAmount.toLocaleString('en-IN')}`);
       } else {
         const created = await Bid.create(payload);
-        console.log(`[Created] ${spec.lotId} -> Status: ${spec.status}, Turn: ${spec.currentTurn || 'none'}, Amount: $${calculatedAmount.toLocaleString()}`);
+        console.log(`[Created] ${spec.lotId} -> Status: ${spec.status}, Turn: ${spec.currentTurn || 'none'}, Amount: ₹${calculatedAmount.toLocaleString('en-IN')}`);
       }
     }
 
@@ -288,7 +288,7 @@ const run = async () => {
     });
     console.log(`Total Active Deals for Jimmy: ${openDeals.length}`);
     openDeals.forEach(d => {
-      console.log(` - ${d.lotId}: ${d.material} (${d.quantityMT} MT) | Turn: ${d.currentTurn} | Amount: $${d.amount.toLocaleString()} | Price/MT: $${(d.unitPricePerKg * 1000).toLocaleString()}`);
+      console.log(` - ${d.lotId}: ${d.material} (${d.quantityMT} MT) | Turn: ${d.currentTurn} | Amount: ₹${d.amount.toLocaleString('en-IN')} | Price/MT: ₹${(d.unitPricePerKg * 1000).toLocaleString('en-IN')}`);
     });
 
   } catch (err) {

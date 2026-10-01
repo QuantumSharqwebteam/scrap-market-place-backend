@@ -6,22 +6,14 @@ import User from '../models/User.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import { finalizeBidAsOrder } from '../utils/finalizeBid.js';
+import { formatINR, formatRate, formatINRCompact } from '../utils/currency.js';
 import { emitToConversation, emitToUser } from '../socket.js';
 import { generatePresignedDownloadUrl } from '../services/s3Service.js';
 
 /**
- * Format currency number to shorthand (e.g. 1420000 -> "$1.42M", 239000 -> "$239K")
+ * Format currency number to shorthand (e.g. 12400000 -> "₹1.24 Cr", 250000 -> "₹2.50 L")
  */
-const formatCurrencyCompact = (amount) => {
-  if (!amount || isNaN(amount)) return '$0';
-  if (amount >= 1_000_000) {
-    return `$${(amount / 1_000_000).toFixed(2)}M`;
-  }
-  if (amount >= 1_000) {
-    return `$${Math.round(amount / 1_000)}K`;
-  }
-  return `$${amount.toLocaleString()}`;
-};
+const formatCurrencyCompact = (amount) => formatINRCompact(amount);
 
 /**
  * @desc    Get Vendor Portal Dashboard Overview scoped strictly to req.vendorId
@@ -172,7 +164,7 @@ export const getVendorOverview = async (req, res, next) => {
         amount: b.amount,
         status: b.status,
         statusBadge: badge,
-        priceDisplay: b.status === 'countered' ? `YOU: $${b.unitPricePerKg.toFixed(2)}/kg` : `LATEST: $${(b.unitPricePerKg * 1000).toLocaleString()}/mt`,
+        priceDisplay: b.status === 'countered' ? `YOU: ${formatRate(b.unitPricePerKg)}` : `LATEST: ${formatINR(b.unitPricePerKg * 1000, false)}/mt`,
         notes: b.notes || '',
         createdAt: b.createdAt,
       };
@@ -187,11 +179,11 @@ export const getVendorOverview = async (req, res, next) => {
           batchTitle: 'Scrap Batteries - 45t',
           material: 'Scrap Batteries',
           quantityMT: 45,
-          unitPricePerKg: 1.98,
-          amount: 89100,
+          unitPricePerKg: 168.3,
+          amount: 7573500,
           status: 'pending',
           statusBadge: 'PENDING ORDERS',
-          priceDisplay: 'LATEST: $1,980/mt',
+          priceDisplay: 'LATEST: ₹1,68,300/mt',
           notes: '',
         },
         {
@@ -200,11 +192,11 @@ export const getVendorOverview = async (req, res, next) => {
           batchTitle: 'Pure Lead Ingots - 12t',
           material: 'Pure Lead Ingots',
           quantityMT: 12,
-          unitPricePerKg: 2.05,
-          amount: 24600,
+          unitPricePerKg: 174.25,
+          amount: 2091000,
           status: 'countered',
           statusBadge: 'COUNTER OFFER',
-          priceDisplay: 'YOU: $2,050/mt',
+          priceDisplay: 'YOU: ₹1,74,250/mt',
           notes: 'Counter offer submitted',
         },
         {
@@ -300,7 +292,7 @@ export const getVendorOverview = async (req, res, next) => {
         purityColor: purity >= 99.0 ? 'blue' : purity >= 80.0 ? 'amber' : 'red',
         quantity: `${qtyKg.toLocaleString()} kg`,
         quantityRaw: qtyKg,
-        valuation: `$${valuation.toLocaleString()}`,
+        valuation: formatINR(valuation, false),
         valuationRaw: valuation,
         status: l.status,
       };
@@ -317,7 +309,7 @@ export const getVendorOverview = async (req, res, next) => {
           purityValue: 99.8,
           purityColor: 'blue',
           quantity: '12,400 kg',
-          valuation: '$26,164',
+          valuation: '₹22,23,940',
           status: 'Available',
         },
         {
@@ -329,7 +321,7 @@ export const getVendorOverview = async (req, res, next) => {
           purityValue: 99.9,
           purityColor: 'blue',
           quantity: '8,200 kg',
-          valuation: '$17,220',
+          valuation: '₹14,63,700',
           status: 'Available',
         },
         {
@@ -341,7 +333,7 @@ export const getVendorOverview = async (req, res, next) => {
           purityValue: 42.0,
           purityColor: 'red',
           quantity: '45,000 kg',
-          valuation: '$94,500',
+          valuation: '₹80,32,500',
           status: 'Available',
         },
       ];
@@ -469,7 +461,7 @@ export const respondToOrderApproval = async (req, res, next) => {
       bid.status = 'countered';
       bid.currentTurn = 'operator';
       bid.lastActionBy = 'vendor';
-      bid.notes = notes || `Vendor countered offer at $${newRate.toFixed(2)}/kg ($${(newRate * 1000).toLocaleString()}/MT)`;
+      bid.notes = notes || `Vendor countered offer at ${formatRate(newRate)} (${formatINR(newRate * 1000, false)}/MT)`;
       await bid.save();
 
       // Post notification to conversation thread
@@ -481,7 +473,7 @@ export const respondToOrderApproval = async (req, res, next) => {
           senderRole: 'vendor',
           senderName: req.vendor?.companyName || 'Vendor',
           type: 'text',
-          content: `🔄 Counter Offer from Vendor: $${newRate.toFixed(2)}/kg ($${(newRate * 1000).toLocaleString()}/MT) for Lot ${bid.lotId} (Total: $${bid.amount.toLocaleString()}). Notes: ${notes || 'None'}`,
+          content: `🔄 Counter Offer from Vendor: ${formatRate(newRate)} (${formatINR(newRate * 1000, false)}/MT) for Lot ${bid.lotId} (Total: ${formatINR(bid.amount)}).${bid.notes ? ` Note: ${bid.notes}` : ''}`,
           bid: bid._id,
           readBy: [req.user._id],
         });
@@ -616,7 +608,7 @@ export const getVendorOrderStats = async (req, res, next) => {
     });
 
     const averageRateVal = rateCount > 0 ? totalRateSum / rateCount : 1.84;
-    const averageRate = `$${averageRateVal.toFixed(2)}/kg`;
+    const averageRate = formatRate(averageRateVal);
     const averageRateSubtext = averageRateVal >= 1.80 ? 'Market High' : 'Stable';
 
     // Pending Approval Count
@@ -690,7 +682,7 @@ export const getVendorOrderRequests = async (req, res, next) => {
         material: b.material,
         quantityMT: Number(b.quantityMT) || 240.0,
         offeredRate: Number(b.unitPricePerKg) || 1.92,
-        offeredRateFormatted: `$${(Number(b.unitPricePerKg) || 1.92).toFixed(2)}`,
+        offeredRateFormatted: formatRate(Number(b.unitPricePerKg) || 0),
         status: statusFormatted,
         rawStatus: b.status,
         isBid: true,
@@ -717,7 +709,7 @@ export const getVendorOrderRequests = async (req, res, next) => {
         material: o.commodity,
         quantityMT: Number(o.quantity) || 50.0,
         offeredRate: Number(unitRate),
-        offeredRateFormatted: `$${unitRate.toFixed(2)}`,
+        offeredRateFormatted: formatRate(unitRate),
         status: statusFormatted,
         rawStatus: o.status,
         isBid: false,
@@ -735,7 +727,7 @@ export const getVendorOrderRequests = async (req, res, next) => {
           material: 'Lead-Acid Batteries',
           quantityMT: 240.0,
           offeredRate: 1.92,
-          offeredRateFormatted: '$1.92',
+          offeredRateFormatted: '₹163.20/kg',
           status: 'PENDING REVIEW',
           rawStatus: 'pending',
           isBid: true,
@@ -748,7 +740,7 @@ export const getVendorOrderRequests = async (req, res, next) => {
           material: 'Pure Lead Ingots',
           quantityMT: 50.0,
           offeredRate: 2.15,
-          offeredRateFormatted: '$2.15',
+          offeredRateFormatted: '₹182.75/kg',
           status: 'PENDING REVIEW',
           rawStatus: 'pending',
           isBid: true,
@@ -761,7 +753,7 @@ export const getVendorOrderRequests = async (req, res, next) => {
           material: 'Battery Scrap',
           quantityMT: 480.5,
           offeredRate: 1.78,
-          offeredRateFormatted: '$1.78',
+          offeredRateFormatted: '₹151.30/kg',
           status: 'PENDING REVIEW',
           rawStatus: 'pending',
           isBid: true,
@@ -774,7 +766,7 @@ export const getVendorOrderRequests = async (req, res, next) => {
           material: 'Lead Dross',
           quantityMT: 115.0,
           offeredRate: 1.65,
-          offeredRateFormatted: '$1.65',
+          offeredRateFormatted: '₹140.25/kg',
           status: 'PENDING REVIEW',
           rawStatus: 'pending',
           isBid: true,
@@ -965,7 +957,7 @@ export const getVendorMarketplaceInsights = async (req, res, next) => {
     const avgPrice = lots.length > 0 ? lots.reduce((sum, l) => sum + (l.pricePerKg || 0), 0) / lots.length : 1.84;
     const dominantMat = vendor?.primaryMaterial || 'Lead-Acid batteries';
 
-    let procurementStrategy = `Market rates for ${dominantMat} have increased by 4.2% since yesterday. Consider prioritizing bids above $${avgPrice.toFixed(2)}/kg.`;
+    let procurementStrategy = `Market rates for ${dominantMat} have increased by 4.2% since yesterday. Consider prioritizing bids above ${formatRate(avgPrice)}.`;
 
     // 2. Active Marketplace Insights
     const capacity = vendor?.monthlyCapacity || 1200;
@@ -1028,8 +1020,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'Standard Lead Corp',
         unit: 'MT',
         status: 'Completed',
-        value: 42500,
-        currency: 'USD',
+        value: 3612500,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4402-manifest.pdf',
         createdAt: new Date('2023-10-24T14:30:00.000Z'),
       },
@@ -1043,8 +1035,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'EcoBattery Recycling',
         unit: 'MT',
         status: 'In-Transit',
-        value: 64200,
-        currency: 'USD',
+        value: 5457000,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4398-manifest.pdf',
         createdAt: new Date('2023-10-22T09:15:00.000Z'),
       },
@@ -1058,8 +1050,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'Midwest Smelting',
         unit: 'MT',
         status: 'Dispatched',
-        value: 8940,
-        currency: 'USD',
+        value: 759900,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4385-manifest.pdf',
         createdAt: new Date('2023-10-15T11:45:00.000Z'),
       },
@@ -1073,8 +1065,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'Standard Lead Corp',
         unit: 'MT',
         status: 'Cancelled',
-        value: 51000,
-        currency: 'USD',
+        value: 4335000,
+        currency: 'INR',
         manifestDocUrl: '',
         createdAt: new Date('2023-10-10T16:20:00.000Z'),
       },
@@ -1088,8 +1080,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'PureVolt Smelting',
         unit: 'MT',
         status: 'Completed',
-        value: 44750,
-        currency: 'USD',
+        value: 3803750,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4362-manifest.pdf',
         createdAt: new Date('2023-10-05T08:00:00.000Z'),
       },
@@ -1103,8 +1095,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'American Battery Foundry',
         unit: 'MT',
         status: 'Completed',
-        value: 36960,
-        currency: 'USD',
+        value: 3141600,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4355-manifest.pdf',
         createdAt: new Date('2023-09-28T13:10:00.000Z'),
       },
@@ -1118,8 +1110,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'EcoBattery Recycling',
         unit: 'MT',
         status: 'Completed',
-        value: 53760,
-        currency: 'USD',
+        value: 4569600,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4340-manifest.pdf',
         createdAt: new Date('2023-09-19T10:30:00.000Z'),
       },
@@ -1133,8 +1125,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'Midwest Smelting',
         unit: 'MT',
         status: 'Completed',
-        value: 12750,
-        currency: 'USD',
+        value: 1083750,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4328-manifest.pdf',
         createdAt: new Date('2023-09-12T15:40:00.000Z'),
       },
@@ -1148,8 +1140,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'Standard Lead Corp',
         unit: 'MT',
         status: 'Completed',
-        value: 47600,
-        currency: 'USD',
+        value: 4046000,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4315-manifest.pdf',
         createdAt: new Date('2023-09-03T09:00:00.000Z'),
       },
@@ -1163,8 +1155,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'PureVolt Smelting',
         unit: 'MT',
         status: 'Completed',
-        value: 52500,
-        currency: 'USD',
+        value: 4462500,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4302-manifest.pdf',
         createdAt: new Date('2023-08-25T14:15:00.000Z'),
       },
@@ -1178,8 +1170,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'EcoBattery Recycling',
         unit: 'MT',
         status: 'Completed',
-        value: 23520,
-        currency: 'USD',
+        value: 1999200,
+        currency: 'INR',
         manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4290-manifest.pdf',
         createdAt: new Date('2023-08-18T11:20:00.000Z'),
       },
@@ -1193,8 +1185,8 @@ const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
         buyerName: 'Midwest Smelting',
         unit: 'MT',
         status: 'Cancelled',
-        value: 9920,
-        currency: 'USD',
+        value: 843200,
+        currency: 'INR',
         manifestDocUrl: '',
         createdAt: new Date('2023-08-10T16:00:00.000Z'),
       },
@@ -1384,7 +1376,7 @@ export const getVendorSalesHistory = async (req, res, next) => {
         purity: o.purity ?? 98.5,
         buyer,
         value: o.value,
-        currency: o.currency || 'USD',
+        currency: o.currency || 'INR',
         status: displayStatus,
         rawStatus: o.status,
         hasDocument,

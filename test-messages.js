@@ -385,7 +385,7 @@ const runMessagingTests = async () => {
   assert(
     tx && /^#TX-\d+-\d+$/.test(tx.transactionId) && /^ORD-\d+$/.test(tx.orderId) && tx.status === 'Finalized' &&
       tx.itemDetail === 'Mixed VRLA Batteries (Batch #LOT #9921-X)' && tx.quantity === '45,000 kg' &&
-      tx.agreedRate === '$1.92 / kg' && tx.totalContractValue === '$86,400.00' && String(tx.orderRecordId) === String(mockOrders[0]._id),
+      tx.agreedRate === '₹1.92 / kg' && tx.totalContractValue === '₹86,400.00' && String(tx.orderRecordId) === String(mockOrders[0]._id),
     'Accept: Returns the transaction summary (ID, item, quantity, agreed rate, total contract value)'
   );
   assert(

@@ -3,6 +3,7 @@ import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
 import OperatorSettings from '../models/OperatorSettings.js';
 import Lot from '../models/Lot.js';
+import { formatINR, formatINRCompact } from '../utils/currency.js';
 import { buildOrderManifest } from '../utils/orderManifest.js';
 import { emitToUser, getIO } from '../socket.js';
 
@@ -138,7 +139,7 @@ export const getOrderStats = async (req, res, next) => {
         estimatedCompletionTime: 'Est. 24h completion',
         totalProcurementMT: Number(totalProcurementMT.toFixed(1)),
         totalProcurementValue: Number(totalProcurementValue.toFixed(2)),
-        totalProcurementFormattedValue: `$${(totalProcurementValue >= 1000000 ? (totalProcurementValue / 1000000).toFixed(1) + 'M' : totalProcurementValue.toLocaleString('en-US'))} USD`,
+        totalProcurementFormattedValue: formatINRCompact(totalProcurementValue),
         processingCount,
         deliveredCount,
         totalOrdersCount: allOrders.length,
@@ -165,7 +166,7 @@ export const createOrder = async (req, res, next) => {
       status = 'Processing',
       expectedDate,
       value,
-      currency = 'USD',
+      currency = 'INR',
       notes = '',
       orderId,
       manifestDocUrl,
@@ -205,7 +206,7 @@ export const createOrder = async (req, res, next) => {
         return res.status(403).json({
           requires2FA: true,
           message: hasThreshold
-            ? `Two-Factor Authentication (2FA) verification code is mandatory for transactions over $${twoFactorThreshold.toLocaleString('en-US')}`
+            ? `Two-Factor Authentication (2FA) verification code is mandatory for transactions over ${formatINR(twoFactorThreshold, false)}`
             : 'Two-Factor Authentication (2FA) verification code is mandatory for this transaction',
         });
       }
@@ -252,7 +253,7 @@ export const createOrder = async (req, res, next) => {
       status,
       expectedDate: parsedExpectedDate,
       value: Number(value),
-      currency: currency.trim() || 'USD',
+      currency: currency.trim() || 'INR',
       notes: notes.trim(),
       manifestDocUrl: manifestDocUrl?.trim() || '',
       trackingHistory: [
@@ -475,7 +476,7 @@ export const exportOrdersCSV = async (req, res, next) => {
       );
     }
 
-    const headers = ['Order ID', 'Vendor', 'Commodity', 'Quantity (MT)', 'Status', 'Expected Date', 'Value (USD)', 'Created At'];
+    const headers = ['Order ID', 'Vendor', 'Commodity', 'Quantity (MT)', 'Status', 'Expected Date', 'Value (INR)', 'Created At'];
     const csvRows = [headers.join(',')];
 
     orders.forEach((o) => {

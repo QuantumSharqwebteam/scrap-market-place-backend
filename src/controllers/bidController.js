@@ -2,6 +2,7 @@ import Bid from '../models/Bid.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import { finalizeBidAsOrder } from '../utils/finalizeBid.js';
+import { formatINR, formatRate } from '../utils/currency.js';
 import Lot from '../models/Lot.js';
 import { emitToConversation } from '../socket.js';
 
@@ -119,7 +120,7 @@ export const counterBid = async (req, res, next) => {
     if (isNaN(numRate) || numRate <= 0) {
       return res.status(400).json({
         success: false,
-        message: 'Proposed rate ($/kg) must be a positive number greater than 0.',
+        message: 'Proposed rate (₹/kg) must be a positive number greater than 0.',
       });
     }
 
@@ -239,7 +240,7 @@ export const counterBid = async (req, res, next) => {
     });
 
     if (conversation) {
-      const messageContent = `Counter offer submitted: $${numRate.toFixed(2)}/kg for ${numQty} MT ($${calculatedAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD total).${cleanNotes ? ` Note: ${cleanNotes}` : ''}`;
+      const messageContent = `Counter offer submitted: ${formatRate(numRate)} for ${numQty} MT (${formatINR(calculatedAmount)} INR total).${cleanNotes ? ` Note: ${cleanNotes}` : ''}`;
 
       const message = await Message.create({
         conversation: conversation._id,
@@ -265,7 +266,7 @@ export const counterBid = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      message: `Counter offer sent successfully: $${numRate.toFixed(2)}/kg for ${numQty} MT ($${calculatedAmount.toLocaleString()}).`,
+      message: `Counter offer sent successfully: ${formatRate(numRate)} for ${numQty} MT (${formatINR(calculatedAmount)}).`,
       data: bid,
     });
   } catch (error) {
@@ -392,7 +393,7 @@ export const declineBid = async (req, res, next) => {
     });
 
     if (conversation) {
-      const messageContent = `❌ Order Declined: Order request of $${bid.amount.toLocaleString()} for ${bid.quantityMT} MT (${bid.lotId}) was declined${cleanReason ? ` (Reason: "${cleanReason}")` : ''}.`;
+      const messageContent = `❌ Order Declined: Order request of ${formatINR(bid.amount)} for ${bid.quantityMT} MT (${bid.lotId}) was declined${cleanReason ? ` (Reason: "${cleanReason}")` : ''}.`;
 
       const message = await Message.create({
         conversation: conversation._id,

@@ -146,10 +146,7 @@ const optionsData = [
   { category: 'payment_terms', value: 'Net 60', label: 'Net 60', sortOrder: 4 },
 
   // 5. Operator Settings - Billing Currencies
-  { category: 'billing_currency', value: 'USD', label: 'USD - United States Dollar', sortOrder: 1 },
-  { category: 'billing_currency', value: 'EUR', label: 'EUR - Euro', sortOrder: 2 },
-  { category: 'billing_currency', value: 'GBP', label: 'GBP - British Pound', sortOrder: 3 },
-  { category: 'billing_currency', value: 'CAD', label: 'CAD - Canadian Dollar', sortOrder: 4 },
+  { category: 'billing_currency', value: 'INR', label: 'INR - Indian Rupee', sortOrder: 1 },
 
   // 6. Operator Settings - Default RBAC designation roles (used until an operator saves their own)
   { category: 'rbac_role', value: 'vendor', label: 'Vendor', sortOrder: 1 },
@@ -203,6 +200,10 @@ async function seedListingOptions() {
     }
 
     // RBAC modules are a closed set: drop any module option that is no longer seeded
+    // The platform bills in Indian Rupees only: drop any other billing currency option
+    const removedCurrencies = await ListingOption.deleteMany({ category: 'billing_currency', value: { $ne: 'INR' } });
+    if (removedCurrencies.deletedCount) console.log(`Removed ${removedCurrencies.deletedCount} non-INR billing currency option(s).`);
+
     const rbacModuleValues = optionsData.filter((o) => o.category === 'rbac_module').map((o) => o.value);
     const removed = await ListingOption.deleteMany({ category: 'rbac_module', value: { $nin: rbacModuleValues } });
     if (removed.deletedCount) console.log(`Removed ${removed.deletedCount} outdated RBAC module option(s).`);

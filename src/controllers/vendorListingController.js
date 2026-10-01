@@ -489,7 +489,7 @@ export const publishListing = async (req, res, next) => {
     // 8. Asking Price Validation (> 0)
     const numPrice = Number(askingPricePerKg);
     if (askingPricePerKg === undefined || askingPricePerKg === null || askingPricePerKg === '' || isNaN(numPrice) || numPrice <= 0) {
-      errors.askingPricePerKg = 'Asking price per kg must be greater than $0.00.';
+      errors.askingPricePerKg = 'Asking price per kg must be greater than ₹0.00.';
     }
 
     // 9. Safety & Purity Certification Acceptance

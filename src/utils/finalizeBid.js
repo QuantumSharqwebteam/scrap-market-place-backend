@@ -2,9 +2,7 @@ import Order from '../models/Order.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import { emitToConversation } from '../socket.js';
-
-const formatMoney = (value) =>
-  `$${Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+import { formatINR } from './currency.js';
 
 /**
  * Summary of an accepted order request for the "Offer Accepted" confirmation.
@@ -20,9 +18,9 @@ export const buildTransaction = (order, bid) => {
     orderId: String(order.orderId || '').replace(/^#/, ''),
     orderRecordId: order._id,
     itemDetail: `${bid.material} (Batch #${lotLabel})`,
-    quantity: `${Number(bid.quantityMT * 1000).toLocaleString('en-US')} kg`,
-    agreedRate: `$${Number(bid.unitPricePerKg).toFixed(2)} / kg`,
-    totalContractValue: formatMoney(bid.amount),
+    quantity: `${Number(bid.quantityMT * 1000).toLocaleString('en-IN')} kg`,
+    agreedRate: `${formatINR(bid.unitPricePerKg)} / kg`,
+    totalContractValue: formatINR(bid.amount),
     status: 'Finalized',
   };
 };
@@ -57,7 +55,7 @@ export const finalizeBidAsOrder = async ({ bid, actor, notes = '' }) => {
       unit: 'MT',
       status: 'Processing',
       value: bid.amount,
-      currency: bid.currency || 'USD',
+      currency: bid.currency || 'INR',
       batchId: bid.lotId || '',
       bid: bid._id,
       finalizedAt: new Date(),
