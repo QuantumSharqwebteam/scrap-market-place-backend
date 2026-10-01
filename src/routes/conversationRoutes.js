@@ -3,12 +3,14 @@ import {
   getConversations,
   getConversationById,
   getOrCreateConversation,
+  uploadConversationDocument,
 } from '../controllers/conversationController.js';
 import {
   getMessages,
   sendMessage,
 } from '../controllers/messageController.js';
 import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { uploadConversationDocumentMiddleware } from '../middleware/uploadMiddleware.js';
 import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
@@ -24,6 +26,13 @@ router.route('/vendor/:vendorId')
 
 router.route('/:id')
   .get(requirePermission(PERMISSIONS.MESSAGES_READ), getConversationById);
+
+router.post(
+  '/:id/documents',
+  requirePermission(PERMISSIONS.MESSAGES_SEND),
+  uploadConversationDocumentMiddleware,
+  uploadConversationDocument
+);
 
 router.route('/:id/messages')
   .get(requirePermission(PERMISSIONS.MESSAGES_READ), getMessages)

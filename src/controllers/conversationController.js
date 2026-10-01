@@ -1,6 +1,7 @@
 import Conversation from '../models/Conversation.js';
 import Vendor from '../models/Vendor.js';
 import Message from '../models/Message.js';
+import { uploadBufferToS3 } from '../services/s3Service.js';
 
 /**
  * @desc    Get all conversations for current user/operator
@@ -138,6 +139,60 @@ export const getOrCreateConversation = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       data: conversation,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Share a document (PDF / JPG / PNG) in a conversation
+ * @route   POST /api/conversations/:id/documents
+ * @access  Private (participants of the conversation)
+ */
+export const uploadConversationDocument = async (req, res, next) => {
+  try {
+    const userId = (req.user._id || req.user.id).toString();
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'Please choose a document to upload' });
+    }
+
+    const conversation = await Conversation.findById(req.params.id);
+    if (!conversation) {
+      return res.status(404).json({ success: false, message: 'Conversation not found' });
+    }
+
+    const isParticipant = isVendor
+      ? conversation.vendor?.toString() === req.vendorId?.toString()
+      : conversation.operator?.toString() === userId;
+    if (!isParticipant) {
+      return res.status(403).json({ success: false, message: 'Forbidden: You are not part of this conversation' });
+    }
+
+    const { fileUrl } = await uploadBufferToS3({
+      buffer: req.file.buffer,
+      fileName: req.file.originalname,
+      fileType: req.file.mimetype,
+      folder: 'conversation-docs',
+    });
+
+    conversation.documents.push({
+      name: req.file.originalname,
+      url: fileUrl,
+      contentType: req.file.mimetype,
+      size: req.file.size,
+      uploadedBy: req.user._id,
+      uploadedByName: req.user.fullName || '',
+      uploadedAt: new Date(),
+    });
+    await conversation.save();
+
+    return res.status(201).json({
+      success: true,
+      message: 'Document shared successfully',
+      data: conversation.documents,
     });
   } catch (error) {
     next(error);

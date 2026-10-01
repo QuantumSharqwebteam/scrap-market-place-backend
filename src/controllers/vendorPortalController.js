@@ -5,6 +5,7 @@ import Bid from '../models/Bid.js';
 import User from '../models/User.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
+import { finalizeBidAsOrder } from '../utils/finalizeBid.js';
 import { emitToConversation, emitToUser } from '../socket.js';
 import { generatePresignedDownloadUrl } from '../services/s3Service.js';
 
@@ -441,49 +442,21 @@ export const respondToOrderApproval = async (req, res, next) => {
 
     if (action === 'approve') {
       bid.status = 'accepted';
+      bid.currentTurn = null;
+      bid.lastActionBy = 'vendor';
       await bid.save();
 
-      // Create confirmed order
-      const randomNum = Math.floor(1000 + Math.random() * 9000);
-      const newOrder = await Order.create({
-        orderId: `#ORD-${randomNum}`,
-        operator: bid.operator,
-        vendor: req.vendorId,
-        commodity: bid.material,
-        quantity: bid.quantityMT,
-        unit: 'MT',
-        status: 'Processing',
-        value: bid.amount,
-        bid: bid._id,
+      const { order: newOrder, transaction } = await finalizeBidAsOrder({
+        bid,
+        actor: { userId: req.user._id, role: 'vendor', name: req.vendor?.companyName || 'Vendor' },
         notes: notes || 'Order confirmed and approved by vendor.',
       });
-
-      // Notify thread
-      const conversation = await Conversation.findOne({ operator: bid.operator, vendor: req.vendorId });
-      if (conversation) {
-        const msg = await Message.create({
-          conversation: conversation._id,
-          sender: req.user._id,
-          senderRole: 'vendor',
-          senderName: req.vendor?.companyName || 'Vendor',
-          type: 'text',
-          content: `✅ Order Approved by Seller! Order #${newOrder.orderId} created for ${bid.quantityMT} MT of ${bid.material} ($${bid.amount.toLocaleString()}).`,
-          bid: bid._id,
-          readBy: [req.user._id],
-        });
-        conversation.lastMessage = msg._id;
-        conversation.lastMessageText = msg.content;
-        conversation.lastMessageAt = msg.createdAt;
-        await conversation.save();
-
-        const populated = await Message.findById(msg._id).populate('bid');
-        emitToConversation(conversation._id.toString(), 'new_message', populated);
-      }
 
       return res.status(200).json({
         success: true,
         message: 'Order approved and purchase order created successfully!',
         order: newOrder,
+        transaction,
       });
     } else if (action === 'counter') {
       if (!counterPrice || Number(counterPrice) <= 0) {
@@ -494,6 +467,8 @@ export const respondToOrderApproval = async (req, res, next) => {
       bid.unitPricePerKg = newRate;
       bid.amount = Number((bid.quantityMT * 1000 * newRate).toFixed(2));
       bid.status = 'countered';
+      bid.currentTurn = 'operator';
+      bid.lastActionBy = 'vendor';
       bid.notes = notes || `Vendor countered offer at $${newRate.toFixed(2)}/kg ($${(newRate * 1000).toLocaleString()}/MT)`;
       await bid.save();
 

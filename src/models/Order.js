@@ -159,6 +159,8 @@ const orderSchema = new mongoose.Schema(
       type: [trackingEventSchema],
       default: [],
     },
+    // When the offer behind this order was accepted
+    finalizedAt: { type: Date, default: null },
     // Manifest details (optional; anything left empty is shown as "not recorded")
     batchId: { type: String, default: '', trim: true },
     grade: { type: String, default: '', trim: true },

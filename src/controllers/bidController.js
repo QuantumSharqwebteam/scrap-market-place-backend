@@ -1,6 +1,7 @@
 import Bid from '../models/Bid.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
+import { finalizeBidAsOrder } from '../utils/finalizeBid.js';
 import Lot from '../models/Lot.js';
 import { emitToConversation } from '../socket.js';
 
@@ -155,8 +156,10 @@ export const counterBid = async (req, res, next) => {
       });
     }
 
+    // The buyer may also revise their own latest proposal while it is still waiting on the seller
     const resolvedTurn = bid.currentTurn || (bid.status === 'countered' ? 'vendor' : 'operator');
-    if (resolvedTurn !== 'operator') {
+    const isReviewingOwnProposal = bid.lastActionBy === 'operator';
+    if (resolvedTurn !== 'operator' && !isReviewingOwnProposal) {
       return res.status(400).json({
         success: false,
         message: "It is currently the vendor's turn to respond to the pending order request.",
@@ -236,7 +239,7 @@ export const counterBid = async (req, res, next) => {
     });
 
     if (conversation) {
-      const messageContent = `Counter Offer Sent: $${calculatedAmount.toLocaleString()} for ${numQty} MT ($${numRate.toFixed(2)}/kg)${cleanNotes ? ` - "${cleanNotes}"` : ''}`;
+      const messageContent = `Counter offer submitted: $${numRate.toFixed(2)}/kg for ${numQty} MT ($${calculatedAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD total).${cleanNotes ? ` Note: ${cleanNotes}` : ''}`;
 
       const message = await Message.create({
         conversation: conversation._id,
@@ -292,43 +295,31 @@ export const acceptBid = async (req, res, next) => {
       return res.status(400).json({ success: false, message: `Deal is already ${bid.status}.` });
     }
 
+    // The buyer accepts what the seller proposed; their own pending proposal is accepted by the seller
+    const resolvedTurn = bid.currentTurn || (bid.status === 'countered' ? 'vendor' : 'operator');
+    if (resolvedTurn !== 'operator') {
+      return res.status(400).json({
+        success: false,
+        message: "It is currently the vendor's turn to respond to this order request.",
+      });
+    }
+
     bid.status = 'accepted';
     bid.currentTurn = null;
     bid.lastActionBy = 'operator';
     await bid.save();
 
-    // Post an accept message to the conversation
-    const conversation = await Conversation.findOne({
-      operator: bid.operator,
-      vendor: bid.vendor,
+    const { order, transaction } = await finalizeBidAsOrder({
+      bid,
+      actor: { userId: req.user._id, role: 'operator', name: req.user.fullName || 'Operator' },
     });
-
-    if (conversation) {
-      const message = await Message.create({
-        conversation: conversation._id,
-        sender: req.user._id,
-        senderRole: 'operator',
-        senderName: req.user.fullName || 'Operator',
-        type: 'text',
-        content: `✅ Order Accepted: Order request of $${bid.amount.toLocaleString()} for ${bid.quantityMT} MT (${bid.lotId}) was accepted. Order will now proceed to fulfillment.`,
-        bid: bid._id,
-        readBy: [req.user._id],
-      });
-
-      conversation.lastMessage = message._id;
-      conversation.lastMessageText = message.content;
-      conversation.lastMessageAt = message.createdAt;
-      await conversation.save();
-
-      const populatedMessage = await Message.findById(message._id).populate('bid');
-      emitToConversation(conversation._id.toString(), 'new_message', populatedMessage);
-      emitToConversation(conversation._id.toString(), 'bid_updated', bid);
-    }
 
     return res.status(200).json({
       success: true,
       message: 'Order accepted successfully',
       data: bid,
+      order,
+      transaction,
     });
   } catch (error) {
     next(error);

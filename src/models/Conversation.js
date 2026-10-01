@@ -24,6 +24,18 @@ const conversationSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    // Documents shared in this thread (certificates, insurance, manifests...)
+    documents: [
+      {
+        name: { type: String, required: true, trim: true },
+        url: { type: String, required: true, trim: true },
+        contentType: { type: String, default: '' },
+        size: { type: Number, default: 0 },
+        uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        uploadedByName: { type: String, default: '' },
+        uploadedAt: { type: Date, default: Date.now },
+      },
+    ],
     lastMessageText: {
       type: String,
       default: '',
@@ -31,7 +43,7 @@ const conversationSchema = new mongoose.Schema(
     },
     lastMessageType: {
       type: String,
-      enum: ['text', 'bid_received'],
+      enum: ['text', 'bid_received', 'counter_offer', 'order_received', 'system'],
       default: 'text',
     },
     lastMessageAt: {

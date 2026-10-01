@@ -29,8 +29,8 @@ const messageSchema = new mongoose.Schema(
     type: {
       type: String,
       enum: {
-        values: ['text', 'bid_received'],
-        message: 'Message type must be text or bid_received',
+        values: ['text', 'bid_received', 'counter_offer', 'order_received', 'system'],
+        message: 'Message type must be text, bid_received, counter_offer, order_received or system',
       },
       default: 'text',
       index: true,

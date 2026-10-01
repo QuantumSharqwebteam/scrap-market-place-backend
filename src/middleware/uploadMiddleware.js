@@ -166,3 +166,44 @@ export const uploadCertificationMiddleware = (req, res, next) => {
     next();
   });
 };
+
+// Documents shared inside a conversation: PDF / JPG / PNG
+export const CONVERSATION_DOC_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
+export const MAX_CONVERSATION_DOC_SIZE = 10 * 1024 * 1024;
+const CONVERSATION_DOC_EXTS = /\.(pdf|jpg|jpeg|png)$/i;
+
+const conversationDocUpload = multer({
+  storage,
+  limits: { fileSize: MAX_CONVERSATION_DOC_SIZE, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const isValidMime = CONVERSATION_DOC_TYPES.includes(file.mimetype.toLowerCase());
+    const isValidExt = CONVERSATION_DOC_EXTS.test(file.originalname.toLowerCase());
+    if (!isValidMime || !isValidExt) {
+      const err = new Error('Unsupported file format. Only PDF, JPG and PNG files are allowed.');
+      err.status = 400;
+      return cb(err, false);
+    }
+    cb(null, true);
+  },
+});
+
+/**
+ * Middleware for a single shared document (multipart field "document") with error formatting
+ */
+export const uploadConversationDocumentMiddleware = (req, res, next) => {
+  conversationDocUpload.single('document')(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({
+          success: false,
+          message: `File size too large. Documents must be ${MAX_CONVERSATION_DOC_SIZE / (1024 * 1024)} MB or smaller.`,
+        });
+      }
+      return res.status(err.status || 400).json({
+        success: false,
+        message: err.message || 'File upload error',
+      });
+    }
+    next();
+  });
+};

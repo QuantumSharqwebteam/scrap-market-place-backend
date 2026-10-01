@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import {
   getConversations,
@@ -11,12 +12,15 @@ import {
 import {
   getBids,
   acceptBid,
+  counterBid,
   declineBid,
 } from './src/controllers/bidController.js';
 import Conversation from './src/models/Conversation.js';
 import Message from './src/models/Message.js';
 import Vendor from './src/models/Vendor.js';
 import Bid from './src/models/Bid.js';
+import Lot from './src/models/Lot.js';
+import Order from './src/models/Order.js';
 import User from './src/models/User.js';
 
 process.env.NODE_ENV = 'test';
@@ -159,6 +163,24 @@ Bid.findById = (id) => createQuery(() => {
   return b || null;
 });
 
+// Orders created when an order request is accepted
+const mockOrders = [];
+Order.findOne = (q = {}) => ({
+  select: async () => null,
+  then: (fn) => Promise.resolve(
+    mockOrders.find((o) => (q.bid && String(o.bid) === String(q.bid)) || (q.orderId && o.orderId === q.orderId)) || null
+  ).then(fn),
+});
+Order.create = async (doc) => {
+  const o = { _id: `order_${mockOrders.length + 1}`, ...doc, createdAt: new Date() };
+  mockOrders.push(o);
+  return o;
+};
+
+// No lots are needed for these threads
+Lot.findOne = async () => null;
+Lot.findById = async () => null;
+
 Bid.create = async (data) => {
   const newBid = {
     _id: `bid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -172,6 +194,31 @@ Bid.create = async (data) => {
 };
 
 const runMessagingTests = async () => {
+  // The mocks above skip schema validation, so check the real schemas accept every message type in use
+  {
+    const messageErrors = ['text', 'bid_received', 'counter_offer', 'order_received', 'system'].map((type) =>
+      new Message({
+        conversation: new mongoose.Types.ObjectId(),
+        sender: new mongoose.Types.ObjectId(),
+        senderRole: 'operator',
+        senderName: 'Test',
+        type,
+        content: 'x',
+      }).validateSync()
+    );
+    const badType = new Message({
+      conversation: new mongoose.Types.ObjectId(), sender: new mongoose.Types.ObjectId(),
+      senderRole: 'operator', senderName: 'Test', type: 'nonsense', content: 'x',
+    }).validateSync();
+    const convoError = new Conversation({
+      operator: new mongoose.Types.ObjectId(), vendor: new mongoose.Types.ObjectId(), lastMessageType: 'counter_offer',
+    }).validateSync();
+    assert(
+      messageErrors.every((e) => !e) && Boolean(badType) && !convoError,
+      'Schema: Message and conversation accept counter_offer (and other negotiation types) but still reject unknown types'
+    );
+  }
+
   console.log('\n====================================================');
   console.log('🧪 Starting Real-Time Messaging Test Suite');
   console.log('====================================================\n');
@@ -275,6 +322,37 @@ const runMessagingTests = async () => {
   );
 
   // ----------------------------------------------------
+  // Buyer can revise their own pending order with a counter offer
+  // ----------------------------------------------------
+  const pendingOrder = await Bid.create({
+    operator: operator1._id,
+    vendor: vendor1._id,
+    lotId: 'LOT #9921-X',
+    material: 'Mixed VRLA Batteries',
+    quantityMT: 40,
+    unitPricePerKg: 1.92,
+    amount: 76800,
+    status: 'pending',
+    currentTurn: 'vendor',
+    lastActionBy: 'operator',
+    history: [],
+  });
+  const reviseRes = createMockRes();
+  await counterBid({ user: operator1, params: { id: pendingOrder._id }, body: { unitPricePerKg: 2.05, quantityMT: 40, notes: 'Higher purity' } }, reviseRes, () => {});
+  assert(
+    reviseRes.statusCode === 200 && pendingOrder.unitPricePerKg === 2.05 && pendingOrder.amount === 82000 &&
+      pendingOrder.status === 'countered' && pendingOrder.currentTurn === 'vendor',
+    'Counter Offer: Buyer can revise their own pending order; total recalculated and the seller keeps the turn'
+  );
+  const sellerCounter = await Bid.create({
+    operator: operator1._id, vendor: vendor1._id, lotId: 'LOT #1', material: 'Lead', quantityMT: 10,
+    unitPricePerKg: 2, amount: 20000, status: 'countered', currentTurn: 'vendor', lastActionBy: 'vendor', history: [],
+  });
+  const blockedRes = createMockRes();
+  await counterBid({ user: operator1, params: { id: sellerCounter._id }, body: { unitPricePerKg: 1.5, quantityMT: 10 } }, blockedRes, () => {});
+  assert(blockedRes.statusCode === 400, 'Counter Offer: Buyer cannot counter while the seller is the one who last acted and holds the turn');
+
+  // ----------------------------------------------------
   // Test 5: Accept an existing order request updates status and logs confirmation message
   // ----------------------------------------------------
   const existingBid = await Bid.create({
@@ -296,8 +374,35 @@ const runMessagingTests = async () => {
   await acceptBid(acceptReq, acceptRes, (err) => {});
   assert(
     acceptRes.statusCode === 200 && acceptRes.body?.data?.status === 'accepted',
-    'Order Action: Accepting an order request updates status to "accepted" and posts confirmation into thread'
+    'Order Action: Accepting an order request updates status to "accepted"'
   );
+  const tx = acceptRes.body?.transaction;
+  assert(
+    mockOrders.length === 1 && mockOrders[0].status === 'Processing' && mockOrders[0].finalizedAt instanceof Date &&
+      String(mockOrders[0].bid) === String(bidId) && mockOrders[0].value === 86400,
+    'Accept: Creates one confirmed order (Processing) linked to the request, with the finalized time'
+  );
+  assert(
+    tx && /^#TX-\d+-\d+$/.test(tx.transactionId) && /^ORD-\d+$/.test(tx.orderId) && tx.status === 'Finalized' &&
+      tx.itemDetail === 'Mixed VRLA Batteries (Batch #LOT #9921-X)' && tx.quantity === '45,000 kg' &&
+      tx.agreedRate === '$1.92 / kg' && tx.totalContractValue === '$86,400.00' && String(tx.orderRecordId) === String(mockOrders[0]._id),
+    'Accept: Returns the transaction summary (ID, item, quantity, agreed rate, total contract value)'
+  );
+  assert(
+    mockMessages.some((m) => m.type === 'system' && m.content === `Offer accepted! Order ${mockOrders[0].orderId} has been finalized and moved to fulfillment.`),
+    'Accept: Posts the "Offer accepted!" system message into the conversation thread'
+  );
+  const againRes = createMockRes();
+  await acceptBid({ user: operator1, params: { id: bidId } }, againRes, () => {});
+  assert(againRes.statusCode === 400 && mockOrders.length === 1, 'Accept: Accepting twice is rejected and does not create a second order');
+
+  const waitingOnSeller = await Bid.create({
+    operator: operator1._id, vendor: vendor1._id, lotId: 'LOT #5', material: 'Lead', quantityMT: 5,
+    unitPricePerKg: 2, amount: 10000, status: 'pending', currentTurn: 'vendor', lastActionBy: 'operator',
+  });
+  const ownRes = createMockRes();
+  await acceptBid({ user: operator1, params: { id: waitingOnSeller._id } }, ownRes, () => {});
+  assert(ownRes.statusCode === 400 && mockOrders.length === 1, 'Accept: A buyer cannot accept their own proposal while it waits on the seller');
 
   console.log('\n====================================================');
   console.log(`📊 Final Results: ${passedCount} Passed, ${failedCount} Failed`);
