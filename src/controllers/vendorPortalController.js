@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Vendor from '../models/Vendor.js';
 import Order from '../models/Order.js';
 import Lot from '../models/Lot.js';
@@ -253,6 +254,205 @@ export const getVendorOverview = async (req, res, next) => {
   }
 };
 
+const escapeRegex = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const round1 = (n) => Math.round(n * 10) / 10;
+
+// Whose turn it is on a negotiation (same convention as bidController)
+const bidTurn = (bid) => bid.currentTurn || (bid.status === 'countered' ? 'operator' : 'vendor');
+const isBidOpen = (bid) => ['open', 'pending', 'countered'].includes(bid.status);
+
+/**
+ * @desc    Full detail for one order (or open order request) of the logged-in vendor
+ * @route   GET /api/vendor-portal/orders/:id/detail
+ * @access  Private (Vendor only; strictly scoped to req.vendorId)
+ */
+export const getVendorOrderDetail = async (req, res, next) => {
+  try {
+    if (!req.vendorId) {
+      return res.status(403).json({ success: false, message: 'Forbidden: No vendor profile linked.' });
+    }
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ success: false, message: 'Order not found.' });
+    }
+
+    // The id may be a finalized order or a still-open request (bid)
+    let order = await Order.findOne({ _id: id, vendor: req.vendorId })
+      .populate('operator', 'fullName email createdAt')
+      .populate('bid');
+    let bid = order?.bid || null;
+    let buyer = order?.operator || null;
+    if (!order) {
+      bid = await Bid.findOne({ _id: id, vendor: req.vendorId }).populate('operator', 'fullName email createdAt');
+      if (!bid) {
+        return res.status(404).json({ success: false, message: 'Order not found.' });
+      }
+      buyer = bid.operator;
+    }
+
+    const material = order?.commodity || bid?.material || '';
+    const quantityMT = Number(order?.quantity ?? bid?.quantityMT) || 0;
+    const totalValue = Number(order?.value ?? bid?.amount) || 0;
+    const unitPricePerKg = bid?.unitPricePerKg ?? (quantityMT > 0 ? totalValue / (quantityMT * 1000) : null);
+
+    // The lot this deal is about (vendor's own)
+    const lotQuery = [];
+    if (bid?.lot) lotQuery.push({ _id: bid.lot });
+    if (bid?.lotId) lotQuery.push({ lotId: bid.lotId });
+    if (material) lotQuery.push({ material: new RegExp(`^${escapeRegex(material)}$`, 'i') });
+    const lot = lotQuery.length ? await Lot.findOne({ vendor: req.vendorId, $or: lotQuery }).lean() : null;
+
+    // Price vs the marketplace average for the same material
+    let marketDeltaPct = null;
+    const marketMaterial = lot?.material || material;
+    if (marketMaterial && unitPricePerKg) {
+      const comparable = await Lot.find({
+        material: new RegExp(`^${escapeRegex(marketMaterial)}$`, 'i'),
+        pricePerKg: { $gt: 0 },
+        isDraft: { $ne: true },
+        ...(lot ? { _id: { $ne: lot._id } } : {}),
+      }).select('pricePerKg').lean();
+      if (comparable.length) {
+        const avg = comparable.reduce((sum, l) => sum + l.pricePerKg, 0) / comparable.length;
+        marketDeltaPct = round1(((unitPricePerKg - avg) / avg) * 100);
+      }
+    }
+
+    // Material specifications: only what the records actually hold
+    const purity = lot?.leadPurity ?? order?.purity ?? null;
+    const packaging = lot?.packagingType || '';
+    const derivedSpecs = [
+      purity != null && { requirement: 'Lead Purity', target: `${Number(purity).toFixed(2)}%`, note: '' },
+      quantityMT > 0 && { requirement: 'Volume (Total)', target: `${quantityMT} MT`, note: '' },
+      (lot?.grade || order?.grade) && { requirement: 'Grade', target: lot?.grade || order?.grade, note: '' },
+      packaging && {
+        requirement: 'Packaging Type',
+        target: packaging,
+        note: Array.isArray(lot?.packagingDetails) ? lot.packagingDetails.join(', ') : '',
+      },
+    ].filter(Boolean);
+    // Recorded specifications win over values derived from the lot
+    const specs = order?.specifications?.length
+      ? order.specifications.map((s) => ({ requirement: s.requirement, target: s.targetMetric, note: s.tolerance || '' }))
+      : derivedSpecs;
+
+    // Logistics milestones from the order (or the lot's pickup terms for an open request)
+    const dateOf = (value) => (value ? new Date(value) : null);
+    const derivedMilestones = [
+      {
+        key: 'pickup',
+        label: 'Proposed Pickup',
+        date: dateOf(order?.pickupDate || order?.pickupScheduledAt || lot?.shippingTerms?.availablePickupDate),
+        detail: [order?.originFacility || lot?.pickupLocation, order?.carrierName && `Carrier: ${order.carrierName}`]
+          .filter(Boolean)
+          .join('. '),
+      },
+      {
+        key: 'transit',
+        label: 'In-Transit',
+        date: dateOf(order?.inTransitAt),
+        detail: order?.currentLocation ? `Currently at ${order.currentLocation}` : '',
+      },
+      {
+        key: 'delivery',
+        label: 'Final Delivery',
+        date: dateOf(order?.deliveredAt || order?.expectedDate),
+        detail: order?.destinationFacilityName || order?.destinationAddress || '',
+      },
+    ].filter((m) => m.date || m.detail);
+    const milestones = order?.timeline?.length
+      ? order.timeline.map((t, index) => ({
+          key: `milestone-${index}`,
+          label: t.title,
+          date: t.date || null,
+          detail: [t.location, t.carrier && `Carrier: ${t.carrier}`].filter(Boolean).join('. '),
+          state: t.status,
+        }))
+      : derivedMilestones;
+
+    // Buyer: computed from this buyer's orders with this vendor
+    let buyerProfile = null;
+    if (buyer) {
+      const history = await Order.find({ vendor: req.vendorId, operator: buyer._id || buyer }).select('status quantity').lean();
+      const completed = history.filter((o) => ['Completed', 'Delivered'].includes(o.status)).length;
+      const cancelled = history.filter((o) => o.status === 'Cancelled').length;
+      buyerProfile = {
+        name: order?.buyerProfile?.name || order?.buyerName || buyer.fullName || '',
+        email: buyer.email || '',
+        hq: order?.buyerProfile?.hq || '',
+        rating: order?.buyerProfile?.rating ?? null,
+        bio: order?.buyerProfile?.bio || '',
+        memberSince: buyer.createdAt || null,
+        successRate: completed + cancelled > 0 ? round1((completed / (completed + cancelled)) * 100) : null,
+        totalVolumeMT: Math.round(history.filter((o) => o.status !== 'Cancelled').reduce((s, o) => s + (Number(o.quantity) || 0), 0) * 10) / 10,
+        totalOrders: history.length,
+      };
+    }
+
+    // Inventory match: this vendor's unsold stock of the same material
+    let inventoryMatch = null;
+    if (marketMaterial) {
+      const stockLots = await Lot.find({
+        vendor: req.vendorId,
+        material: new RegExp(`^${escapeRegex(marketMaterial)}$`, 'i'),
+        status: { $nin: ['Sold', 'draft'] },
+        isDraft: { $ne: true },
+      }).select('quantity location').lean();
+      const stockMT = Math.round(stockLots.reduce((s, l) => s + (Number(l.quantity) || 0), 0) * 100) / 100;
+      if (stockLots.length) {
+        inventoryMatch = {
+          material: marketMaterial,
+          location: stockLots[0].location || '',
+          stockMT,
+          compatible: stockMT >= quantityMT,
+          remainingPct: stockMT > 0 && stockMT >= quantityMT ? round1(((stockMT - quantityMT) / stockMT) * 100) : null,
+        };
+      }
+    }
+
+    const dealStatusLabel = {
+      open: 'PENDING REVIEW',
+      pending: 'PENDING REVIEW',
+      countered: 'COUNTER OFFER',
+      accepted: 'ACCEPTED',
+      declined: 'DECLINED',
+    };
+    const statusLabel = order ? String(order.status || '').toUpperCase() : dealStatusLabel[bid.status] || String(bid.status).toUpperCase();
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        kind: order ? 'order' : 'request',
+        id: (order || bid)._id,
+        code: order?.orderId || `#REQ-${String((bid || order)._id).slice(-6).toUpperCase()}`,
+        status: statusLabel,
+        receivedAt: (order || bid).createdAt,
+        material,
+        quantityMT,
+        lotId: lot?.lotId || bid?.lotId || '',
+        offer: {
+          totalValue,
+          currency: order?.currency || bid?.currency || 'INR',
+          unitPricePerKg: unitPricePerKg != null ? Number(unitPricePerKg.toFixed(2)) : null,
+          marketDeltaPct,
+          paymentTerms: order?.paymentTerms || '',
+          expiresAt: order?.offerExpiresAt || null,
+        },
+        deal: bid
+          ? { bidId: bid._id, status: bid.status, canRespond: isBidOpen(bid) && bidTurn(bid) === 'vendor' }
+          : { bidId: null, status: null, canRespond: false },
+        specs,
+        milestones,
+        buyer: buyerProfile,
+        inventoryMatch,
+        notes: order?.notes || bid?.notes || '',
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 /**
  * @desc    Get order approvals and incoming bids for the logged-in vendor
  * @route   GET /api/vendor-portal/order-approvals
@@ -311,6 +511,13 @@ export const respondToOrderApproval = async (req, res, next) => {
         success: false,
         message: 'Order request not found or unauthorized.',
       });
+    }
+
+    if (!isBidOpen(bid)) {
+      return res.status(400).json({ success: false, message: `This request is already ${bid.status}.` });
+    }
+    if (bidTurn(bid) !== 'vendor') {
+      return res.status(400).json({ success: false, message: "It is currently the buyer's turn to respond to this request." });
     }
 
     if (action === 'approve') {

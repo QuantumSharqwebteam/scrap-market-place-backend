@@ -78,6 +78,31 @@ const DESTINATION_ADDRESSES = ['1902 Industrial Way, Allentown, PA', '640 Foundr
 
 const DAY = 24 * 60 * 60 * 1000;
 
+// Commercial terms and buyer details for the order detail page
+const PAYMENT_TERMS = ['Net 30 (Letter of Credit Required)', 'Net 45', '30% advance, balance on delivery'];
+const CONTAMINANT_LIMITS = [
+  { target: '0.001%', tolerance: 'Strict' },
+  { target: '0.002%', tolerance: 'Strict' },
+  { target: '0.005%', tolerance: 'Standard' },
+];
+const INSPECTION_NOTE = '3rd Party Inspection (SGS International) at Transfer Point Alpha.';
+const BUYER_DETAILS = {
+  hq: 'Chicago, IL, USA',
+  rating: 5,
+  bio: 'Tier-1 lead consumer specializing in automotive battery production. Known for timely payments and strict adherence to technical specifications.',
+};
+
+// Milestone state for each order status: [pickup, quality check, delivery]
+const TIMELINE_STATE = {
+  Processing: ['current', 'upcoming', 'upcoming'],
+  'Awaiting Docs': ['current', 'upcoming', 'upcoming'],
+  Dispatched: ['completed', 'current', 'upcoming'],
+  'On the Way': ['completed', 'current', 'upcoming'],
+  Delivered: ['completed', 'completed', 'completed'],
+  Completed: ['completed', 'completed', 'completed'],
+  Cancelled: ['upcoming', 'upcoming', 'upcoming'],
+};
+
 // Older orders for the Purchase History page: spread over Feb 2023 - Aug 2026
 // (mostly completed, some cancelled, and the most recent few still moving)
 const HISTORY_START = new Date('2023-02-01T12:00:00Z');
@@ -157,6 +182,45 @@ export const buildOrderSpecs = ({ operatorId, vendorIds, buyerName = '', now = n
       createdAt,
       trackingHistory: [{ status: 'Order Placed', note: 'Order created', timestamp: createdAt }],
     };
+
+    // Specifications, timeline, terms and buyer details for the order detail page
+    const carrier = CARRIERS[i % CARRIERS.length];
+    const contaminant = CONTAMINANT_LIMITS[i % CONTAMINANT_LIMITS.length];
+    spec.paymentTerms = PAYMENT_TERMS[i % PAYMENT_TERMS.length];
+    if (status === 'Processing' || status === 'Awaiting Docs') {
+      spec.offerExpiresAt = new Date(createdAt.getTime() + 2 * DAY);
+    }
+    spec.specifications = [
+      { requirement: 'Lead Purity', targetMetric: `${commodity.purity}%`, tolerance: '±0.002%' },
+      { requirement: 'Volume (Total)', targetMetric: `${quantity} MT`, tolerance: `Min ${Number((quantity * 0.98).toFixed(1))} MT` },
+      { requirement: 'Contaminant Max (Sb)', targetMetric: contaminant.target, tolerance: contaminant.tolerance },
+      { requirement: 'Packaging Type', targetMetric: PACKING[i % PACKING.length], tolerance: 'ASTM B29-03' },
+    ];
+    const [pickupState, qualityState, deliveryState] = TIMELINE_STATE[status] || TIMELINE_STATE.Processing;
+    spec.timeline = [
+      {
+        title: 'Proposed Pickup',
+        date: new Date(createdAt.getTime() + 3 * DAY),
+        location: `${TRANSIT_LOCATIONS[i % TRANSIT_LOCATIONS.length]} pickup terminal`,
+        carrier: carrier.carrierName,
+        status: pickupState,
+      },
+      {
+        title: 'In-Transit Quality Check',
+        date: new Date(createdAt.getTime() + 4 * DAY),
+        location: INSPECTION_NOTE,
+        carrier: '',
+        status: qualityState,
+      },
+      {
+        title: 'Final Delivery',
+        date: expectedDate,
+        location: DESTINATION_ADDRESSES[i % DESTINATION_ADDRESSES.length],
+        carrier: '',
+        status: deliveryState,
+      },
+    ];
+    spec.buyerProfile = { name: buyerName, ...BUYER_DETAILS };
 
     if (status !== 'Processing' && status !== 'Awaiting Docs' && status !== 'Cancelled') {
       Object.assign(spec, CARRIERS[i % CARRIERS.length]);
@@ -261,8 +325,13 @@ const run = async () => {
     const vendorEmail = getArg('vendor-email')?.toLowerCase().trim();
     let vendors;
     if (vendorEmail) {
-      const vendor = await Vendor.findOne({ secureEmail: vendorEmail }).select('_id');
-      if (!vendor) throw new Error(`No vendor record found with secure email ${vendorEmail}`);
+      // Same resolution as the auth middleware: the vendor user's linked record, else a match on user / secure email
+      const vendorUser = await User.findOne({ email: vendorEmail, role: 'vendor' }).select('_id vendor');
+      if (!vendorUser) throw new Error(`No vendor account found with email ${vendorEmail}`);
+      const vendor =
+        (vendorUser.vendor && (await Vendor.findById(vendorUser.vendor).select('_id'))) ||
+        (await Vendor.findOne({ $or: [{ user: vendorUser._id }, { secureEmail: vendorEmail }] }).select('_id'));
+      if (!vendor) throw new Error(`The vendor account ${vendorEmail} has no vendor record linked to it`);
       vendors = [vendor];
     } else {
       vendors = await Vendor.find({ addedBy: operator._id }).select('_id');

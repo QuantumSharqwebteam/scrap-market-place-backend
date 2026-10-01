@@ -25,6 +25,26 @@ const trackingEventSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const specificationSchema = new mongoose.Schema(
+  {
+    requirement: { type: String, trim: true }, // e.g. "Lead Purity"
+    targetMetric: { type: String, trim: true }, // e.g. "99.985%"
+    tolerance: { type: String, trim: true }, // e.g. "±0.002%"
+  },
+  { _id: false }
+);
+
+const timelineMilestoneSchema = new mongoose.Schema(
+  {
+    title: { type: String, trim: true }, // e.g. "Proposed Pickup"
+    date: { type: Date, default: null },
+    location: { type: String, default: '', trim: true },
+    carrier: { type: String, default: '', trim: true },
+    status: { type: String, enum: ['completed', 'current', 'upcoming'], default: 'upcoming' },
+  },
+  { _id: false }
+);
+
 const orderSchema = new mongoose.Schema(
   {
     orderId: {
@@ -173,6 +193,18 @@ const orderSchema = new mongoose.Schema(
     destinationAddress: { type: String, default: '', trim: true },
     arrivalWindowStart: { type: Date, default: null },
     arrivalWindowEnd: { type: Date, default: null },
+    // Order detail page (all optional: older orders simply show "not recorded")
+    paymentTerms: { type: String, default: '', trim: true },
+    offerExpiresAt: { type: Date, default: null },
+    specifications: { type: [specificationSchema], default: [] },
+    timeline: { type: [timelineMilestoneSchema], default: [] },
+    // Buyer details that cannot be derived from other records (success rate, volume etc. are calculated)
+    buyerProfile: {
+      name: { type: String, default: '', trim: true },
+      hq: { type: String, default: '', trim: true },
+      rating: { type: Number, min: 0, max: 5, default: null },
+      bio: { type: String, default: '', trim: true },
+    },
   },
   {
     timestamps: true,

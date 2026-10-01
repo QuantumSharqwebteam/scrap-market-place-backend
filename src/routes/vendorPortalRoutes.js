@@ -4,6 +4,7 @@ import {
   getOrderApprovals,
   respondToOrderApproval,
   getVendorOrderStats,
+  getVendorOrderDetail,
   getVendorOrderRequests,
   acceptVendorOrderRequest,
   rejectVendorOrderRequest,
@@ -57,6 +58,7 @@ router.post('/order-approvals/:id/respond', requirePermission(PERMISSIONS.ORDERS
 
 // Order Requests Ledger Endpoints
 router.get('/orders/stats', requirePermission(PERMISSIONS.ORDERS_READ), getVendorOrderStats);
+router.get('/orders/:id/detail', requirePermission(PERMISSIONS.ORDERS_READ), getVendorOrderDetail);
 router.get('/orders', requirePermission(PERMISSIONS.ORDERS_READ), getVendorOrderRequests);
 router.post('/orders/:id/accept', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), acceptVendorOrderRequest);
 router.post('/orders/:id/reject', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), rejectVendorOrderRequest);

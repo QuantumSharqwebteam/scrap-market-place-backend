@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
@@ -291,6 +292,9 @@ export const createOrder = async (req, res, next) => {
 export const getOrderById = async (req, res, next) => {
   try {
     const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
     const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
     const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
 

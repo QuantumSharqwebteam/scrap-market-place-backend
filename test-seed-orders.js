@@ -111,6 +111,22 @@ assert(
   'Processing orders have no pickup/transit/delivery timestamps'
 );
 
+// Detail page data: specifications, timeline, terms and buyer details
+assert(
+  allSpecs.every((s) => s.specifications.length === 4 && s.specifications.every((x) => x.requirement && x.targetMetric && x.tolerance)),
+  'Every order has four complete specification rows'
+);
+assert(allSpecs.every((s) => s.timeline.length === 3 && s.timeline.every((t) => t.title && t.date && ['completed', 'current', 'upcoming'].includes(t.status))), 'Every order has a three-step timeline with valid states');
+assert(
+  allSpecs.filter((s) => s.status === 'Delivered' || s.status === 'Completed').every((s) => s.timeline.every((t) => t.status === 'completed')),
+  'Delivered and completed orders have every milestone completed'
+);
+assert(allSpecs.filter((s) => s.status === 'On the Way').every((s) => s.timeline[0].status === 'completed' && s.timeline[1].status === 'current'), 'In-transit orders are at the quality-check step');
+assert(allSpecs.every((s) => s.paymentTerms) && allSpecs.filter((s) => s.status === 'Processing').every((s) => s.offerExpiresAt > s.createdAt), 'Orders carry payment terms; open ones carry an expiry');
+assert(allSpecs.every((s) => s.buyerProfile.name === 'Test Operator' && s.buyerProfile.hq && s.buyerProfile.bio), 'Orders carry the buyer details');
+const enrichedDoc = new Order(allSpecs[0]);
+assert(!enrichedDoc.validateSync(), 'Enriched orders pass schema validation');
+
 let threw = false;
 try {
   buildOrderSpecs({ operatorId, vendorIds: [] });

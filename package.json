@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node test-auth.js && node test-vendors.js && node test-uploads.js && node test-messages.js && node test-orders.js && node test-lots-and-reviews.js && node test-lot-photos.js && node test-settings.js && node test-rbac-permissions.js && node test-vendor-portal.js && node test-vendor-settings.js && node test-access-control.js && node test-vendor-overview.js",
+    "test": "node test-auth.js && node test-vendors.js && node test-uploads.js && node test-messages.js && node test-orders.js && node test-lots-and-reviews.js && node test-lot-photos.js && node test-settings.js && node test-rbac-permissions.js && node test-vendor-portal.js && node test-vendor-settings.js && node test-access-control.js && node test-vendor-overview.js && node test-vendor-order-detail.js",
     "test:auth": "node test-auth.js",
     "test:vendors": "node test-vendors.js",
     "test:uploads": "node test-uploads.js",
@@ -30,7 +30,8 @@
     "test:currency": "node test-currency.js",
     "test:cors": "node test-cors.js",
     "test:access-control": "node test-access-control.js",
-    "test:vendor-overview": "node test-vendor-overview.js"
+    "test:vendor-overview": "node test-vendor-overview.js",
+    "test:vendor-order-detail": "node test-vendor-order-detail.js"
   },
   "keywords": [
     "mern",
