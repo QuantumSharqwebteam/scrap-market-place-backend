@@ -52,111 +52,106 @@ export const getVendorOverview = async (req, res, next) => {
         .sort({ createdAt: -1 }),
     ]);
 
-    // -------------------------------------------------------------
-    // Stat Card 1: Total Revenue
-    // -------------------------------------------------------------
-    const deliveredOrActiveOrders = orders.filter((o) => o.status !== 'Cancelled');
-    const ordersRevenue = deliveredOrActiveOrders.reduce((sum, o) => sum + (Number(o.value) || 0), 0);
-    const lotsInventoryValue = lots.reduce((sum, l) => sum + ((l.quantity || 0) * 1000 * (l.pricePerKg || 0)), 0);
-    const totalRevenueRaw = ordersRevenue > 0 ? ordersRevenue : (lotsInventoryValue > 0 ? lotsInventoryValue : 1420000);
-    const totalRevenueFormatted = formatCurrencyCompact(totalRevenueRaw);
+    const now = new Date();
+    const round1 = (n) => Math.round(n * 10) / 10;
+    const orderDate = (o) => new Date(o.finalizedAt || o.createdAt);
+    const orderAmount = (o) => Number(o.value) || 0;
+    const sumOrders = (list) => list.reduce((sum, o) => sum + orderAmount(o), 0);
 
     // -------------------------------------------------------------
-    // Stat Card 2: Active Batches
+    // Stat Card 1: Total Revenue (all non-cancelled orders) and growth vs last year
     // -------------------------------------------------------------
-    const activeLots = lots.filter((l) => l.status !== 'Sold');
-    const activeBatchesCount = activeLots.length > 0 ? activeLots.length : (lots.length > 0 ? lots.length : 18);
-    const activeBatchesMT = activeLots.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0);
-    const resolvedActiveMT = activeBatchesMT > 0 ? Math.round(activeBatchesMT) : 420;
+    const revenueOrders = orders.filter((o) => o.status !== 'Cancelled');
+    const totalRevenueRaw = sumOrders(revenueOrders);
+    const yearAgo = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
+    const twoYearsAgo = new Date(now.getFullYear() - 2, now.getMonth(), now.getDate());
+    const lastTwelveMonths = sumOrders(revenueOrders.filter((o) => orderDate(o) > yearAgo));
+    const previousTwelveMonths = sumOrders(revenueOrders.filter((o) => orderDate(o) > twoYearsAgo && orderDate(o) <= yearAgo));
+    // No comparison is possible until there is a full prior year of sales
+    const revenueGrowthPct = previousTwelveMonths > 0
+      ? round1(((lastTwelveMonths - previousTwelveMonths) / previousTwelveMonths) * 100)
+      : null;
 
     // -------------------------------------------------------------
-    // Stat Card 3: Extraction Efficiency
+    // Stat Card 2: Active Batches (published lots that are not sold)
     // -------------------------------------------------------------
-    let extractionEfficiency = 94.2;
-    if (lots.length > 0) {
-      const purities = lots.map((l) => Number(l.leadPurity) || 95.0);
-      const avgPurity = purities.reduce((a, b) => a + b, 0) / purities.length;
-      extractionEfficiency = Number(avgPurity.toFixed(1));
-    }
+    const activeLots = lots.filter((l) => l.status !== 'Sold' && l.status !== 'draft' && !l.isDraft);
+    const activeBatchesMT = Math.round(activeLots.reduce((sum, l) => sum + (Number(l.quantity) || 0), 0) * 100) / 100;
 
     // -------------------------------------------------------------
-    // Stat Card 4: Compliance Health
+    // Stat Card 3: Extraction Efficiency (average purity of the active lots)
+    // -------------------------------------------------------------
+    const purities = activeLots.map((l) => Number(l.leadPurity)).filter((p) => p > 0);
+    const extractionEfficiency = purities.length
+      ? round1(purities.reduce((a, b) => a + b, 0) / purities.length)
+      : null;
+
+    // -------------------------------------------------------------
+    // Stat Card 4: Compliance Health (from the vendor's own record)
     // -------------------------------------------------------------
     const certs = Array.isArray(vendor.complianceCertifications) ? vendor.complianceCertifications : [];
-    const complianceStatus = (vendor.complianceStatus || 'compliant').toLowerCase();
-    
-    // ISO 14001 status
+    const complianceStatus = (vendor.complianceStatus || '').toLowerCase();
+    const statusLabel = complianceStatus === 'compliant' ? 'Active' : complianceStatus === 'pending' ? 'Pending' : 'Expired';
     const hasIso = certs.some((c) => /14001/i.test(c)) || /14001/i.test(vendor.complianceLabel || '');
-    const iso14001Status = hasIso
-      ? (complianceStatus === 'compliant' ? 'Active' : complianceStatus === 'pending' ? 'Pending' : 'Expired')
-      : (complianceStatus === 'compliant' ? 'Active' : 'Not Listed');
-
-    // R2v3 status
     const hasR2 = certs.some((c) => /R2/i.test(c));
-    const r2v3Status = hasR2 ? 'Compliant' : (complianceStatus === 'compliant' ? 'Compliant' : 'Pending');
 
-    // Next Audit Date calculation (1 year from lastAudit)
-    let nextAuditFormatted = 'Jan 2025';
+    let nextAudit = null;
     if (vendor.lastAudit) {
       const nextAuditDate = new Date(vendor.lastAudit);
       nextAuditDate.setFullYear(nextAuditDate.getFullYear() + 1);
-      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      nextAuditFormatted = `${months[nextAuditDate.getMonth()]} ${nextAuditDate.getFullYear()}`;
+      nextAudit = nextAuditDate.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
     }
 
     const complianceHealth = {
-      iso14001: iso14001Status,
-      r2v3Status,
-      nextAudit: nextAuditFormatted,
+      iso14001: hasIso ? statusLabel : 'Not listed',
+      r2v3Status: hasR2 ? (complianceStatus === 'compliant' ? 'Compliant' : statusLabel) : 'Not listed',
+      nextAudit,
       status: complianceStatus,
       isVerified: complianceStatus === 'compliant',
     };
 
     // -------------------------------------------------------------
-    // Market Performance Bar Chart (6 past months + current)
+    // Market Performance: revenue per month for the last 6 months + current
     // -------------------------------------------------------------
     const monthNames = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-    const now = new Date();
     const chartBars = [];
-
     for (let i = 6; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const mIdx = d.getMonth();
-      const label = i === 0 ? 'CURRENT' : monthNames[mIdx];
-      
-      // Calculate real volume or revenue for this month
-      const monthOrders = orders.filter((o) => {
-        const orderDate = new Date(o.createdAt);
-        return orderDate.getMonth() === mIdx && orderDate.getFullYear() === d.getFullYear();
+      const monthOrders = revenueOrders.filter((o) => {
+        const od = orderDate(o);
+        return od.getMonth() === d.getMonth() && od.getFullYear() === d.getFullYear();
       });
-
-      let monthVal = monthOrders.reduce((sum, o) => sum + (Number(o.quantity) || 0), 0);
-      
-      // Fallback baseline for clean chart display if no past historical orders exist yet
-      if (monthVal === 0) {
-        const baseValues = [42, 48, 40, 56, 72, 65, 80];
-        monthVal = baseValues[6 - i];
-      }
-
       chartBars.push({
-        label,
-        monthName: monthNames[mIdx],
-        value: monthVal,
+        label: i === 0 ? 'CURRENT' : monthNames[d.getMonth()],
+        monthName: monthNames[d.getMonth()],
+        value: sumOrders(monthOrders),
+        volumeMT: Math.round(monthOrders.reduce((sum, o) => sum + (Number(o.quantity) || 0), 0) * 100) / 100,
         isCurrent: i === 0,
       });
     }
 
     // -------------------------------------------------------------
-    // Active Negotiations (Bids list)
+    // Active Negotiations (open deals on this vendor's lots) with the chat thread to open
     // -------------------------------------------------------------
-    let activeNegotiations = bids.map((b) => {
+    const operatorIds = [...new Set(bids.map((b) => String(b.operator?._id || b.operator)).filter(Boolean))];
+    const conversations = operatorIds.length
+      ? await Conversation.find({ vendor: vendorId, operator: { $in: operatorIds } }).select('_id operator').lean()
+      : [];
+    const conversationByOperator = new Map(conversations.map((c) => [String(c.operator), String(c._id)]));
+
+    const activeNegotiations = bids.map((b) => {
       let badge = 'PENDING ORDERS';
       if (b.status === 'countered') badge = 'COUNTER OFFER';
       else if (b.notes && b.notes.toLowerCase().includes('logistics')) badge = 'REVIEWING';
 
+      const lotRef = String(b.lotId || '');
+      const ratePerMT = `${formatINR(Number(b.unitPricePerKg || 0) * 1000, false)}/mt`;
+      const yourOffer = b.status === 'countered' && (b.lastActionBy ? b.lastActionBy === 'vendor' : true);
+
       return {
         id: b._id,
-        batchId: b.lotId.startsWith('#') ? b.lotId : `Batch ${b.lotId}`,
+        conversationId: conversationByOperator.get(String(b.operator?._id || b.operator)) || null,
+        batchId: lotRef.startsWith('#') ? lotRef : `Batch ${lotRef}`,
         batchTitle: b.batchTitle || `${b.quantityMT} MT ${b.material}`,
         material: b.material,
         quantityMT: b.quantityMT,
@@ -164,74 +159,30 @@ export const getVendorOverview = async (req, res, next) => {
         amount: b.amount,
         status: b.status,
         statusBadge: badge,
-        priceDisplay: b.status === 'countered' ? `YOU: ${formatRate(b.unitPricePerKg)}` : `LATEST: ${formatINR(b.unitPricePerKg * 1000, false)}/mt`,
+        priceDisplay: `${yourOffer ? 'YOU' : 'LATEST'}: ${ratePerMT}`,
         notes: b.notes || '',
         createdAt: b.createdAt,
       };
     });
 
-    // Fallback sample negotiations if database has no active bids yet
-    if (activeNegotiations.length === 0) {
-      activeNegotiations = [
-        {
-          id: 'sample-bid-1',
-          batchId: 'Batch #EXT-9921',
-          batchTitle: 'Scrap Batteries - 45t',
-          material: 'Scrap Batteries',
-          quantityMT: 45,
-          unitPricePerKg: 168.3,
-          amount: 7573500,
-          status: 'pending',
-          statusBadge: 'PENDING ORDERS',
-          priceDisplay: 'LATEST: ₹1,68,300/mt',
-          notes: '',
-        },
-        {
-          id: 'sample-bid-2',
-          batchId: 'Batch #EXT-8840',
-          batchTitle: 'Pure Lead Ingots - 12t',
-          material: 'Pure Lead Ingots',
-          quantityMT: 12,
-          unitPricePerKg: 174.25,
-          amount: 2091000,
-          status: 'countered',
-          statusBadge: 'COUNTER OFFER',
-          priceDisplay: 'YOU: ₹1,74,250/mt',
-          notes: 'Counter offer submitted',
-        },
-        {
-          id: 'sample-bid-3',
-          batchId: 'Batch #EXT-8832',
-          batchTitle: 'Dross & Residue - 80t',
-          material: 'Dross & Residue',
-          quantityMT: 80,
-          unitPricePerKg: 1.85,
-          amount: 148000,
-          status: 'pending',
-          statusBadge: 'REVIEWING',
-          priceDisplay: 'Waiting on Logistics Quote...',
-          notes: 'Waiting on Logistics Quote...',
-        },
-      ];
-    }
-
     // -------------------------------------------------------------
-    // Logistics Pipeline (Order Status Timeline)
+    // Logistics Pipeline (active orders by stage)
     // -------------------------------------------------------------
-    const activeOrders = orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled');
-    let logisticsPipeline = activeOrders.slice(0, 4).map((o) => {
+    const shortDate = (value) => (value ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
+    const activeOrders = orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled' && o.status !== 'Completed');
+    const logisticsPipeline = activeOrders.slice(0, 4).map((o) => {
       let type = 'IN TRANSIT';
       let title = `Outbound Order ${o.orderId}`;
-      let subtitle = `ETA: ${o.expectedDate ? new Date(o.expectedDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Pending'} • Port of Newark`;
+      let detail = [o.expectedDate ? `ETA: ${shortDate(o.expectedDate)}` : '', o.destinationFacilityName || o.currentLocation];
 
       if (o.status === 'Processing') {
         type = 'PICKUP SCHEDULED';
         title = `Inbound Batch ${o.orderId}`;
-        subtitle = 'Today, 2:00 PM • Scranton Yard';
+        detail = [shortDate(o.pickupDate || o.pickupScheduledAt), o.originFacility];
       } else if (o.status === 'Awaiting Docs') {
         type = 'DOCUMENTATION';
         title = `Export Manifest ${o.orderId}`;
-        subtitle = 'Awaiting Customs Approval';
+        detail = ['Awaiting documents'];
       }
 
       return {
@@ -239,105 +190,35 @@ export const getVendorOverview = async (req, res, next) => {
         orderId: o.orderId,
         type,
         title,
-        subtitle,
+        subtitle: detail.filter(Boolean).join(' • ') || o.status,
         status: o.status,
         date: o.createdAt,
       };
     });
 
-    if (logisticsPipeline.length === 0) {
-      logisticsPipeline = [
-        {
-          id: 'pipe-1',
-          orderId: '#9921',
-          type: 'PICKUP SCHEDULED',
-          title: 'Inbound Batch #9921',
-          subtitle: 'Today, 2:00 PM • Scranton Yard',
-          status: 'Processing',
-        },
-        {
-          id: 'pipe-2',
-          orderId: '#4450',
-          type: 'IN TRANSIT',
-          title: 'Outbound Order #4450',
-          subtitle: 'ETA: Oct 26 • Port of Newark',
-          status: 'On the Way',
-        },
-        {
-          id: 'pipe-3',
-          orderId: '#721',
-          type: 'DOCUMENTATION',
-          title: 'Export Manifest #721',
-          subtitle: 'Awaiting Customs Approval',
-          status: 'Awaiting Docs',
-        },
-      ];
-    }
-
     // -------------------------------------------------------------
-    // Inventory Status (Lots Table)
+    // Inventory Status (lots table); values come straight from each lot
     // -------------------------------------------------------------
-    let inventoryStatus = lots.slice(0, 5).map((l) => {
-      const purity = Number(l.leadPurity) || 99.5;
-      const qtyKg = Math.round((Number(l.quantity) || 1) * 1000);
-      const valuation = Number(((Number(l.quantity) || 1) * 1000 * (Number(l.pricePerKg) || 1.95)).toFixed(0));
+    const inventoryStatus = lots.slice(0, 5).map((l) => {
+      const purity = Number(l.leadPurity) || 0;
+      const qtyKg = Math.round((Number(l.quantity) || 0) * 1000);
+      const valuation = Math.round(qtyKg * (Number(l.pricePerKg) || 0));
 
       return {
         id: l._id,
-        lotId: l.lotId.replace('#', ''),
+        lotId: String(l.lotId || '').replace('#', ''),
         displayId: l.lotId,
         material: l.material,
-        purity: `${purity.toFixed(1)}%`,
+        purity: purity ? `${purity.toFixed(1)}%` : '—',
         purityValue: purity,
-        purityColor: purity >= 99.0 ? 'blue' : purity >= 80.0 ? 'amber' : 'red',
-        quantity: `${qtyKg.toLocaleString()} kg`,
+        purityColor: !purity ? 'amber' : purity >= 99.0 ? 'blue' : purity >= 80.0 ? 'amber' : 'red',
+        quantity: `${qtyKg.toLocaleString('en-IN')} kg`,
         quantityRaw: qtyKg,
         valuation: formatINR(valuation, false),
         valuationRaw: valuation,
         status: l.status,
       };
     });
-
-    if (inventoryStatus.length === 0) {
-      inventoryStatus = [
-        {
-          id: 'inv-1',
-          lotId: 'BT-0422',
-          displayId: 'BT-0422',
-          material: 'Lead Acid Substrate',
-          purity: '99.8%',
-          purityValue: 99.8,
-          purityColor: 'blue',
-          quantity: '12,400 kg',
-          valuation: '₹22,23,940',
-          status: 'Available',
-        },
-        {
-          id: 'inv-2',
-          lotId: 'BT-0423',
-          displayId: 'BT-0423',
-          material: 'Smelted Ingots',
-          purity: '99.9%',
-          purityValue: 99.9,
-          purityColor: 'blue',
-          quantity: '8,200 kg',
-          valuation: '₹14,63,700',
-          status: 'Available',
-        },
-        {
-          id: 'inv-3',
-          lotId: 'BT-0424',
-          displayId: 'BT-0424',
-          material: 'Battery Residue',
-          purity: '42.0%',
-          purityValue: 42.0,
-          purityColor: 'red',
-          quantity: '45,000 kg',
-          valuation: '₹80,32,500',
-          status: 'Available',
-        },
-      ];
-    }
 
     return res.status(200).json({
       success: true,
@@ -352,12 +233,13 @@ export const getVendorOverview = async (req, res, next) => {
           secureEmail: vendor.secureEmail,
         },
         stats: {
-          totalRevenue: totalRevenueFormatted,
+          totalRevenue: formatCurrencyCompact(totalRevenueRaw),
           totalRevenueRaw,
-          revenueGrowthYoY: '+12.4% vs LY',
-          activeBatchesCount,
-          activeBatchesMT: resolvedActiveMT,
-          extractionEfficiency: `${extractionEfficiency}%`,
+          revenueGrowthPct,
+          revenueGrowthYoY: revenueGrowthPct === null ? null : `${revenueGrowthPct >= 0 ? '+' : ''}${revenueGrowthPct}% vs LY`,
+          activeBatchesCount: activeLots.length,
+          activeBatchesMT,
+          extractionEfficiency: extractionEfficiency === null ? null : `${extractionEfficiency}%`,
           extractionEfficiencyValue: extractionEfficiency,
           complianceHealth,
         },
