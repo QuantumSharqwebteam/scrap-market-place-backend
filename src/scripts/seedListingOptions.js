@@ -158,10 +158,10 @@ const optionsData = [
   { category: 'rbac_role', value: 'admin', label: 'Admin', sortOrder: 4 },
 
   // 7. Operator Settings - Default RBAC permission modules
-  { category: 'rbac_module', value: 'weighbridge_ops', label: 'Weighbridge Operations', sortOrder: 1 },
-  { category: 'rbac_module', value: 'financial_approval', label: 'Financial Appr.', sortOrder: 2 },
-  { category: 'rbac_module', value: 'audit_trail', label: 'Audit Trail Logs', sortOrder: 3 },
-  { category: 'rbac_module', value: 'inventory', label: 'Inventory Management', sortOrder: 4 },
+  { category: 'rbac_module', value: 'listing', label: 'Listing', sortOrder: 1 },
+  { category: 'rbac_module', value: 'settings', label: 'Settings', sortOrder: 2 },
+  { category: 'rbac_module', value: 'order_tracking', label: 'Order Tracking', sortOrder: 3 },
+  { category: 'rbac_module', value: 'dashboard', label: 'Dashboard', sortOrder: 4 },
 
   // 8. Marketplace - Regions (vendors pick one when publishing a listing)
   { category: 'region', value: 'north_america', label: 'North America', sortOrder: 1 },
@@ -201,6 +201,11 @@ async function seedListingOptions() {
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
     }
+
+    // RBAC modules are a closed set: drop any module option that is no longer seeded
+    const rbacModuleValues = optionsData.filter((o) => o.category === 'rbac_module').map((o) => o.value);
+    const removed = await ListingOption.deleteMany({ category: 'rbac_module', value: { $nin: rbacModuleValues } });
+    if (removed.deletedCount) console.log(`Removed ${removed.deletedCount} outdated RBAC module option(s).`);
 
     const count = await ListingOption.countDocuments();
     console.log(`Successfully seeded/updated listing options. Total in DB: ${count}`);

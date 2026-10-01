@@ -51,10 +51,10 @@ const settingsData = {
       { key: 'admin', label: 'Admin' },
     ],
     modules: [
-      { key: 'weighbridge_ops', label: 'Weighbridge Operations', grants: ['admin', 'director', 'vendor'] },
-      { key: 'financial_approval', label: 'Financial Appr.', grants: ['admin', 'director'] },
-      { key: 'audit_trail', label: 'Audit Trail Logs', grants: ['admin', 'director', 'vendor'] },
-      { key: 'inventory', label: 'Inventory Management', grants: ['admin', 'director', 'vendor', 'staff'] },
+      { key: 'listing', label: 'Listing', grants: ['admin', 'director', 'vendor'] },
+      { key: 'settings', label: 'Settings', grants: ['admin', 'director'] },
+      { key: 'order_tracking', label: 'Order Tracking', grants: ['admin', 'director', 'vendor'] },
+      { key: 'dashboard', label: 'Dashboard', grants: ['admin', 'director', 'vendor', 'staff'] },
     ],
   },
 };
@@ -69,10 +69,10 @@ const teamMembers = [
     phoneNumber: '+1 (555) 012-9984',
     designationRole: 'admin',
     modulePermissions: [
-      { module: 'weighbridge_ops', level: 'full' },
-      { module: 'financial_approval', level: 'full' },
-      { module: 'audit_trail', level: 'full' },
-      { module: 'inventory', level: 'view' },
+      { module: 'listing', level: 'full' },
+      { module: 'settings', level: 'full' },
+      { module: 'order_tracking', level: 'full' },
+      { module: 'dashboard', level: 'view' },
     ],
   },
   {
@@ -83,9 +83,9 @@ const teamMembers = [
     phoneNumber: '+1 (555) 014-2270',
     designationRole: 'director',
     modulePermissions: [
-      { module: 'weighbridge_ops', level: 'full' },
-      { module: 'financial_approval', level: 'view' },
-      { module: 'inventory', level: 'full' },
+      { module: 'listing', level: 'full' },
+      { module: 'settings', level: 'view' },
+      { module: 'dashboard', level: 'full' },
     ],
   },
   {
@@ -95,7 +95,7 @@ const teamMembers = [
     employeeId: 'HQ-01047',
     phoneNumber: '+1 (555) 018-4413',
     designationRole: 'staff',
-    modulePermissions: [{ module: 'inventory', level: 'full' }],
+    modulePermissions: [{ module: 'dashboard', level: 'full' }],
   },
 ];
 

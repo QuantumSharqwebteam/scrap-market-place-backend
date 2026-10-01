@@ -114,7 +114,16 @@ User.create = async (data) => {
 User.find = (query = {}) => {
   let list = memoryUsers.filter((u) => matchesUserQuery(u, query));
   // Never expose password hashes, even from the mock
-  const result = list.map(({ password, ...safe }) => safe);
+  const result = list.map((original) => {
+    const { password, ...safe } = original;
+    // Persist permission changes made through the returned copy (used by the legacy-module migration)
+    safe.save = async function () {
+      original.modulePermissions = this.modulePermissions;
+      original.moduleAccess = this.moduleAccess;
+      return this;
+    };
+    return safe;
+  });
   return {
     select: () => Promise.resolve(result),
     limit: (n) => Promise.resolve(result.slice(0, n)),
@@ -212,12 +221,15 @@ const memoryOptions = [
   { category: 'billing_currency', value: 'USD', label: 'USD - United States Dollar', isActive: true, sortOrder: 1 },
   { category: 'rbac_role', value: 'vendor', label: 'Vendor', isActive: true, sortOrder: 1 },
   { category: 'rbac_role', value: 'director', label: 'Director', isActive: true, sortOrder: 2 },
-  { category: 'rbac_module', value: 'weighbridge_ops', label: 'Weighbridge Operations', isActive: true, sortOrder: 1 },
-  { category: 'rbac_module', value: 'inventory', label: 'Inventory Management', isActive: true, sortOrder: 2 },
+  { category: 'rbac_module', value: 'listing', label: 'Listing', isActive: true, sortOrder: 1 },
+  { category: 'rbac_module', value: 'dashboard', label: 'Dashboard', isActive: true, sortOrder: 2 },
 ];
 ListingOption.find = (query = {}) => {
-  const categories = query.category?.$in || [];
-  const list = memoryOptions.filter((o) => categories.includes(o.category) && o.isActive);
+  const categories = query.category?.$in || (query.category ? [query.category] : []);
+  const values = query.value?.$in;
+  const list = memoryOptions.filter(
+    (o) => categories.includes(o.category) && (!values || values.includes(o.value)) && o.isActive
+  );
   return {
     sort: () => Promise.resolve(list),
     then: (fn) => Promise.resolve(list).then(fn),
@@ -493,7 +505,7 @@ async function runSettingsTests() {
   {
     memorySettings[0].rbac = {
       roles: [{ key: 'admin', label: 'Admin' }],
-      modules: [{ key: 'inventory', label: 'Inventory', grants: ['admin'] }],
+      modules: [{ key: 'dashboard', label: 'Dashboard', grants: ['admin'] }],
     };
     const req = {
       user: memoryUsers[0],
@@ -501,7 +513,7 @@ async function runSettingsTests() {
         rbac: {
           roles: [{ key: 'admin', label: 'Admin' }, { label: 'Quality Lead' }],
           modules: [
-            { key: 'inventory', grants: ['admin', 'quality_lead', 'ghost_role'] },
+            { key: 'dashboard', grants: ['admin', 'quality_lead', 'ghost_role'] },
             { key: 'not_a_module', grants: ['admin'] },
           ],
         },
@@ -704,14 +716,14 @@ async function runSettingsTests() {
 
   // TEST 11: Add New Member - validation, creation, conflicts and ownership
   {
-    // memorySettings[0].rbac currently has roles admin + quality_lead and module inventory (from TEST 4c)
+    // memorySettings[0].rbac currently has roles admin + quality_lead and module dashboard (from TEST 4c)
     const validBody = {
       fullName: 'Johnathan Miller',
       temporaryPassword: 'EMP-49201',
       email: 'J.Miller@Logistics.com',
       phoneNumber: '+1 (555) 000-0000',
       role: 'quality_lead',
-      moduleAccess: { inventory: true },
+      moduleAccess: { dashboard: true },
     };
 
     const emptyRes = createMockRes();
@@ -732,7 +744,7 @@ async function runSettingsTests() {
 
     const badModuleRes = createMockRes();
     await addMember(
-      { user: memoryUsers[0], body: { ...validBody, moduleAccess: ['inventory', 'nuclear_launch'] } },
+      { user: memoryUsers[0], body: { ...validBody, moduleAccess: ['dashboard', 'nuclear_launch'] } },
       badModuleRes,
       () => {}
     );
@@ -748,7 +760,7 @@ async function runSettingsTests() {
     assert(
       okRes.body.member.email === 'j.miller@logistics.com' &&
         okRes.body.member.designationRole === 'quality_lead' &&
-        okRes.body.member.moduleAccess.join(',') === 'inventory' &&
+        okRes.body.member.moduleAccess.join(',') === 'dashboard' &&
         okRes.body.member.jobTitle === 'Quality Lead',
       'Add Member: Email normalised, role label used as job title, module access stored'
     );
@@ -786,7 +798,7 @@ async function runSettingsTests() {
     const rbac = getRes.body.settings.rbac;
     assert(
       rbac.roles.map((r) => r.key).join(',') === 'vendor,director' &&
-        rbac.modules.map((m) => m.key).join(',') === 'weighbridge_ops,inventory',
+        rbac.modules.map((m) => m.key).join(',') === 'listing,dashboard',
       'Default RBAC: Roles and modules loaded from database defaults when none are saved'
     );
 
@@ -800,16 +812,53 @@ async function runSettingsTests() {
           email: 'default.member@example.com',
           phoneNumber: '+1 (555) 000-0001',
           role: 'vendor',
-          moduleAccess: { weighbridge_ops: true, inventory: false },
+          moduleAccess: { listing: true, dashboard: false },
         },
       },
       addRes,
       (err) => err && console.error(err)
     );
     assert(
-      addRes.statusCode === 201 && addRes.body.member.moduleAccess.join(',') === 'weighbridge_ops',
+      addRes.statusCode === 201 && addRes.body.member.moduleAccess.join(',') === 'listing',
       'Default RBAC: Member can be added using a default role and module booleans'
     );
+  }
+
+  // TEST 12b: Saved data that still uses retired module keys is migrated when settings are fetched
+  {
+    const settingsDoc = memorySettings.find((x) => x.operator.toString() === operator1Id.toString());
+    const savedModules = settingsDoc.rbac.modules;
+    settingsDoc.rbac.modules = [
+      { key: 'weighbridge_ops', label: 'Weighbridge Operations', grants: ['admin'] },
+      { key: 'inventory', label: 'Inventory Management', grants: ['admin', 'quality_lead'] },
+    ];
+    const member = memoryUsers.find((u) => u.email === 'j.miller@logistics.com');
+    const savedPerms = member.modulePermissions;
+    member.modulePermissions = [
+      { module: 'weighbridge_ops', level: 'full' },
+      { module: 'inventory', level: 'view' },
+    ];
+
+    const migRes = createMockRes();
+    await getSettings({ user: memoryUsers[0] }, migRes, (err) => err && console.error(err));
+    const migrated = migRes.body.settings.rbac.modules;
+    assert(
+      migrated.map((m) => m.key).join(',') === 'listing,dashboard' &&
+        migrated.map((m) => m.label).join(',') === 'Listing,Dashboard' &&
+        migrated[1].grants.join(',') === 'admin,quality_lead',
+      'Migration: Saved permission table moves from retired module keys to the current ones (grants kept)'
+    );
+    assert(
+      member.modulePermissions.map((p) => `${p.module}:${p.level}`).join(',') === 'listing:full,dashboard:view',
+      'Migration: Member permissions are re-keyed with their levels kept'
+    );
+    assert(
+      !JSON.stringify(migRes.body).match(/weighbridge_ops|financial_approval|audit_trail|"inventory"/),
+      'Migration: No retired module key remains in the API response'
+    );
+
+    settingsDoc.rbac.modules = savedModules;
+    member.modulePermissions = savedPerms;
   }
 
   // TEST 13: Member profile - permissions, revoke / restore, scoping
@@ -831,14 +880,14 @@ async function runSettingsTests() {
     const permReq = (body, user = memoryUsers[0], id = member._id) => ({ user, params: { id: String(id) }, body });
 
     const okRes = createMockRes();
-    await updateMemberPermissions(permReq({ modulePermissions: { inventory: 'view' } }), okRes, (e) => e && console.error(e));
+    await updateMemberPermissions(permReq({ modulePermissions: { dashboard: 'view' } }), okRes, (e) => e && console.error(e));
     assert(
       okRes.statusCode === 200 && okRes.body.member.modulePermissions[0].level === 'view',
       'Permissions: Level updated to view only'
     );
 
     const noneRes = createMockRes();
-    await updateMemberPermissions(permReq({ modulePermissions: { inventory: 'none' } }), noneRes, () => {});
+    await updateMemberPermissions(permReq({ modulePermissions: { dashboard: 'none' } }), noneRes, () => {});
     assert(noneRes.statusCode === 200 && noneRes.body.member.modulePermissions.length === 0, 'Permissions: "none" removes access');
 
     const badModule = createMockRes();
@@ -846,7 +895,7 @@ async function runSettingsTests() {
     assert(badModule.statusCode === 400, 'Permissions: Unknown module rejected');
 
     const badLevel = createMockRes();
-    await updateMemberPermissions(permReq({ modulePermissions: { inventory: 'godmode' } }), badLevel, () => {});
+    await updateMemberPermissions(permReq({ modulePermissions: { dashboard: 'godmode' } }), badLevel, () => {});
     assert(badLevel.statusCode === 400, 'Permissions: Invalid level rejected');
 
     const otherOrg = createMockRes();

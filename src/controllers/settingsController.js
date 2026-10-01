@@ -72,6 +72,65 @@ const loadSettingsOptions = async () => {
   };
 };
 
+// Retired RBAC modules and the module that replaces each one
+const LEGACY_MODULE_KEYS = {
+  weighbridge_ops: 'listing',
+  audit_trail: 'settings',
+  financial_approval: 'order_tracking',
+  inventory: 'dashboard',
+  inventory_management: 'dashboard',
+};
+
+const remapModuleKey = (key) => LEGACY_MODULE_KEYS[key] || key;
+
+/**
+ * One-time migration of saved data that still uses retired module keys:
+ * the operator's saved permission table and the organization's member permissions.
+ * Does nothing (and writes nothing) when no legacy key is present.
+ */
+const migrateLegacyModules = async (operatorId, settings) => {
+  const hasLegacy = (key) => Object.prototype.hasOwnProperty.call(LEGACY_MODULE_KEYS, key);
+
+  // 1. Operator's saved permission table (rbac.modules)
+  const savedModules = settings?.rbac?.modules || [];
+  if (savedModules.some((m) => hasLegacy(m.key))) {
+    const newKeys = [...new Set(savedModules.map((m) => remapModuleKey(m.key)))];
+    const options = await ListingOption.find({ category: 'rbac_module', value: { $in: newKeys } });
+    const labelFor = (key) => options.find((o) => o.value === key)?.label;
+
+    const seen = new Set();
+    settings.rbac.modules = savedModules.reduce((acc, m) => {
+      const key = remapModuleKey(m.key);
+      if (seen.has(key)) return acc;
+      seen.add(key);
+      acc.push({
+        key,
+        label: hasLegacy(m.key) ? labelFor(key) || m.label : m.label,
+        grants: [...(m.grants || [])],
+      });
+      return acc;
+    }, []);
+    await settings.save();
+  }
+
+  // 2. Members of this organization
+  const members = await User.find(orgUsersFilter(operatorId)).select(MEMBER_PROFILE_FIELDS);
+  for (const member of members) {
+    const perms = member.modulePermissions || [];
+    const access = member.moduleAccess || [];
+    if (!perms.some((p) => hasLegacy(p.module)) && !access.some(hasLegacy)) continue;
+
+    const merged = new Map();
+    perms.forEach((p) => {
+      const key = remapModuleKey(p.module);
+      if (!merged.has(key) || p.level === 'full') merged.set(key, p.level);
+    });
+    member.modulePermissions = [...merged].map(([module, level]) => ({ module, level }));
+    member.moduleAccess = [...new Set(access.map(remapModuleKey))];
+    await member.save();
+  }
+};
+
 /**
  * The operator's RBAC roles/modules. When the operator has not saved their own,
  * the default roles/modules stored in ListingOption (rbac_role / rbac_module) are used.
@@ -95,7 +154,7 @@ const resolveRbac = async (settings) => {
     modules: savedModules.length
       ? savedModules
       : defaults
-          .filter((o) => o.category === 'rbac_module')
+          .filter((o) => o.category === 'rbac_module' && !LEGACY_MODULE_KEYS[o.value])
           .map((o) => ({ key: o.value, label: o.label, grants: [] })),
   };
 };
@@ -232,6 +291,7 @@ export const getSettings = async (req, res, next) => {
     const operatorId = req.user._id;
 
     const existing = await OperatorSettings.findOne({ operator: operatorId });
+    if (existing) await migrateLegacyModules(operatorId, existing);
     const settings = existing ? await loadPopulatedSettings(existing._id) : null;
 
     // Approver candidates: only accounts inside this operator's organization
