@@ -9,6 +9,7 @@ import {
 } from './src/middleware/uploadMiddleware.js';
 
 process.env.NODE_ENV = 'test';
+process.env.AWS_BUCKET_NAME = process.env.AWS_BUCKET_NAME || 'test-bucket';
 
 let passed = 0;
 let failed = 0;

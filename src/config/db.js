@@ -2,7 +2,11 @@ import mongoose from 'mongoose';
 import dns from 'dns';
 
 export const connectDB = async (customUri) => {
-  const uri = customUri || process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/market_project';
+  const uri = customUri || process.env.MONGODB_URI?.trim() || process.env.MONGO_URI?.trim();
+  if (!uri) {
+    console.error('\nFATAL: MONGODB_URI environment variable is not defined. Set it in .env (local) or the hosting environment.');
+    throw new Error('MONGODB_URI is not configured');
+  }
 
   // If using MongoDB Atlas SRV URI, ensure public DNS servers (Google / Cloudflare)
   // are available to avoid Windows/ISP local querySrv ECONNREFUSED issues.

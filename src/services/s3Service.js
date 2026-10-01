@@ -28,6 +28,17 @@ export const getS3Client = () => {
 };
 
 /**
+ * Returns the configured S3 bucket name; fails loudly when AWS_BUCKET_NAME is not set.
+ */
+const getBucketName = () => {
+  const bucketName = process.env.AWS_BUCKET_NAME?.trim();
+  if (!bucketName) {
+    throw new Error('AWS_BUCKET_NAME is not configured');
+  }
+  return bucketName;
+};
+
+/**
  * Generates a presigned PUT URL for uploading a file to AWS S3.
  * 
  * @param {Object} options
@@ -43,7 +54,7 @@ export const generatePresignedUploadUrl = async ({
   folder = 'certifications',
   expiresIn = 300,
 }) => {
-  const bucketName = process.env.AWS_BUCKET_NAME || 'scrap-market-place';
+  const bucketName = getBucketName();
   const region = process.env.AWS_REGION?.trim();
 
   const s3Client = getS3Client();
@@ -94,7 +105,7 @@ export const uploadBufferToS3 = async ({
   fileType,
   folder = 'facility-images',
 }) => {
-  const bucketName = process.env.AWS_BUCKET_NAME || 'scrap-market-place';
+  const bucketName = getBucketName();
   const region = process.env.AWS_REGION?.trim() || 'us-east-1';
 
   // Clean filename and attach timestamp + random suffix
@@ -182,7 +193,7 @@ export const generatePresignedDownloadUrl = async ({
     }
   }
 
-  const bucketName = process.env.AWS_BUCKET_NAME || 'scrap-market-place';
+  const bucketName = getBucketName();
 
   try {
     const s3Client = getS3Client();

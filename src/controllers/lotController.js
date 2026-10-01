@@ -17,6 +17,8 @@ import { emitToConversation, emitToUser } from '../socket.js';
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export const seedLotsIfEmpty = async (operatorId) => {
+  // Sample lots are for local testing only; never create them in a production database
+  if (process.env.NODE_ENV === 'production') return;
   try {
     const count = await Lot.countDocuments();
     if (count > 0) return;
