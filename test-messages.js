@@ -9,7 +9,6 @@ import {
   sendMessage,
 } from './src/controllers/messageController.js';
 import {
-  createBid,
   getBids,
   acceptBid,
   declineBid,
@@ -174,7 +173,7 @@ Bid.create = async (data) => {
 
 const runMessagingTests = async () => {
   console.log('\n====================================================');
-  console.log('🧪 Starting Real-Time Messaging & Bid Message Test Suite');
+  console.log('🧪 Starting Real-Time Messaging Test Suite');
   console.log('====================================================\n');
 
   const operator1 = {
@@ -246,33 +245,7 @@ const runMessagingTests = async () => {
   );
 
   // ----------------------------------------------------
-  // Test 3: Create Bid and automatically generate "bid_received" message
-  // ----------------------------------------------------
-  const createBidReq = {
-    user: operator1,
-    body: {
-      vendorId: vendor1._id,
-      lotId: 'LOT #9921-X',
-      batchTitle: 'LOT #9921-X - 45 MT Mixed VRLA',
-      material: 'Mixed VRLA Batteries',
-      quantityMT: 45,
-      unitPricePerKg: 1.92,
-      amount: 86400,
-      notes: 'Standard 30-day payment term',
-    },
-  };
-  const createBidRes = createMockRes();
-  await createBid(createBidReq, createBidRes, (err) => {});
-  assert(
-    createBidRes.statusCode === 201 &&
-      createBidRes.body?.data?.bid?.amount === 86400 &&
-      createBidRes.body?.data?.message?.type === 'bid_received' &&
-      createBidRes.body?.data?.message?.bid?.amount === 86400,
-    'Bid Received Message: Automatically creates "bid_received" message referencing real Bid record ($86,400)'
-  );
-
-  // ----------------------------------------------------
-  // Test 4: Retrieve conversation message history
+  // Test 3: Retrieve conversation message history
   // ----------------------------------------------------
   const getHistoryReq = {
     user: operator1,
@@ -282,13 +255,13 @@ const runMessagingTests = async () => {
   await getMessages(getHistoryReq, getHistoryRes, (err) => {});
   assert(
     getHistoryRes.statusCode === 200 &&
-      getHistoryRes.body?.data?.length === 2 &&
-      getHistoryRes.body?.data?.some((m) => m.type === 'bid_received'),
-    'History: Fetches chronological history containing text and bid_received messages'
+      getHistoryRes.body?.data?.length === 1 &&
+      getHistoryRes.body?.data?.every((m) => m.type === 'text'),
+    'History: Fetches chronological history of plain text messages'
   );
 
   // ----------------------------------------------------
-  // Test 5: Scoping authorization - Operator 2 cannot access Operator 1 conversation
+  // Test 4: Scoping authorization - Operator 2 cannot access Operator 1 conversation
   // ----------------------------------------------------
   const forbiddenReq = {
     user: operator2,
@@ -302,9 +275,19 @@ const runMessagingTests = async () => {
   );
 
   // ----------------------------------------------------
-  // Test 6: Accept Bid updates status and logs confirmation message
+  // Test 5: Accept an existing order request updates status and logs confirmation message
   // ----------------------------------------------------
-  const bidId = createBidRes.body.data.bid._id;
+  const existingBid = await Bid.create({
+    operator: operator1._id,
+    vendor: vendor1._id,
+    lotId: 'LOT #9921-X',
+    material: 'Mixed VRLA Batteries',
+    quantityMT: 45,
+    unitPricePerKg: 1.92,
+    amount: 86400,
+    status: 'pending',
+  });
+  const bidId = existingBid._id;
   const acceptReq = {
     user: operator1,
     params: { id: bidId },
@@ -313,7 +296,7 @@ const runMessagingTests = async () => {
   await acceptBid(acceptReq, acceptRes, (err) => {});
   assert(
     acceptRes.statusCode === 200 && acceptRes.body?.data?.status === 'accepted',
-    'Bid Action: Accepting bid updates status to "accepted" and posts confirmation into thread'
+    'Order Action: Accepting an order request updates status to "accepted" and posts confirmation into thread'
   );
 
   console.log('\n====================================================');

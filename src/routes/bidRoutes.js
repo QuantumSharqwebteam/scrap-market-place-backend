@@ -1,6 +1,5 @@
 import express from 'express';
 import {
-  createBid,
   getBids,
   getActiveDeals,
   counterBid,
@@ -16,9 +15,7 @@ router.use(protect);
 
 router.get('/active-deals', requirePermission(PERMISSIONS.MESSAGES_READ), getActiveDeals);
 
-router.route('/')
-  .post(requirePermission(PERMISSIONS.BIDS_CREATE), createBid)
-  .get(requirePermission(PERMISSIONS.MESSAGES_READ), getBids);
+router.get('/', requirePermission(PERMISSIONS.MESSAGES_READ), getBids);
 
 router.post('/:id/counter', requirePermission(PERMISSIONS.BIDS_CREATE), counterBid);
 router.post('/:id/accept', requirePermission(PERMISSIONS.BIDS_ACCEPT), acceptBid);
