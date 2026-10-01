@@ -2,7 +2,6 @@ import Vendor from '../models/Vendor.js';
 import Order from '../models/Order.js';
 import Lot from '../models/Lot.js';
 import Bid from '../models/Bid.js';
-import User from '../models/User.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import { finalizeBidAsOrder } from '../utils/finalizeBid.js';
@@ -879,210 +878,6 @@ export const getVendorMarketplaceInsights = async (req, res, next) => {
 };
 
 /**
- * Auto-seed realistic sales history orders for the vendor if none exist
- */
-const seedSalesHistoryForVendor = async (vendorId, reqUser) => {
-  try {
-    const existingCount = await Order.countDocuments({ vendor: vendorId });
-    if (existingCount > 0) return;
-
-    let operator = await User.findOne({ role: 'operator' });
-    if (!operator) {
-      operator = reqUser;
-    }
-
-    const sampleOrders = [
-      {
-        orderId: '#ORD-4402',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Mixed VRLA Batteries',
-        quantity: 24.5,
-        purity: 98.2,
-        buyerName: 'Standard Lead Corp',
-        unit: 'MT',
-        status: 'Completed',
-        value: 3612500,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4402-manifest.pdf',
-        createdAt: new Date('2023-10-24T14:30:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4398',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'High-Purity Soft Lead',
-        quantity: 18.0,
-        purity: 99.9,
-        buyerName: 'EcoBattery Recycling',
-        unit: 'MT',
-        status: 'In-Transit',
-        value: 5457000,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4398-manifest.pdf',
-        createdAt: new Date('2023-10-22T09:15:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4385',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Battery Lugs & Terminal Mix',
-        quantity: 5.2,
-        purity: 92.0,
-        buyerName: 'Midwest Smelting',
-        unit: 'MT',
-        status: 'Dispatched',
-        value: 759900,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4385-manifest.pdf',
-        createdAt: new Date('2023-10-15T11:45:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4377',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Mixed VRLA Batteries',
-        quantity: 30.0,
-        purity: 98.0,
-        buyerName: 'Standard Lead Corp',
-        unit: 'MT',
-        status: 'Cancelled',
-        value: 4335000,
-        currency: 'INR',
-        manifestDocUrl: '',
-        createdAt: new Date('2023-10-10T16:20:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4362',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'High-Purity Soft Lead',
-        quantity: 12.5,
-        purity: 99.9,
-        buyerName: 'PureVolt Smelting',
-        unit: 'MT',
-        status: 'Completed',
-        value: 3803750,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4362-manifest.pdf',
-        createdAt: new Date('2023-10-05T08:00:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4355',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Industrial Battery Plates',
-        quantity: 16.8,
-        purity: 97.5,
-        buyerName: 'American Battery Foundry',
-        unit: 'MT',
-        status: 'Completed',
-        value: 3141600,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4355-manifest.pdf',
-        createdAt: new Date('2023-09-28T13:10:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4340',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Remelted Lead Bullion',
-        quantity: 22.4,
-        purity: 99.4,
-        buyerName: 'EcoBattery Recycling',
-        unit: 'MT',
-        status: 'Completed',
-        value: 4569600,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4340-manifest.pdf',
-        createdAt: new Date('2023-09-19T10:30:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4328',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Lead Dross & Skimmings',
-        quantity: 8.5,
-        purity: 88.5,
-        buyerName: 'Midwest Smelting',
-        unit: 'MT',
-        status: 'Completed',
-        value: 1083750,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4328-manifest.pdf',
-        createdAt: new Date('2023-09-12T15:40:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4315',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Mixed VRLA Batteries',
-        quantity: 28.0,
-        purity: 98.1,
-        buyerName: 'Standard Lead Corp',
-        unit: 'MT',
-        status: 'Completed',
-        value: 4046000,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4315-manifest.pdf',
-        createdAt: new Date('2023-09-03T09:00:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4302',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'High-Purity Soft Lead',
-        quantity: 15.0,
-        purity: 99.9,
-        buyerName: 'PureVolt Smelting',
-        unit: 'MT',
-        status: 'Completed',
-        value: 4462500,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4302-manifest.pdf',
-        createdAt: new Date('2023-08-25T14:15:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4290',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Cable Sheathing Scrap',
-        quantity: 11.2,
-        purity: 96.0,
-        buyerName: 'EcoBattery Recycling',
-        unit: 'MT',
-        status: 'Completed',
-        value: 1999200,
-        currency: 'INR',
-        manifestDocUrl: 'https://scrap-market-place.s3.amazonaws.com/manifests/ORD-4290-manifest.pdf',
-        createdAt: new Date('2023-08-18T11:20:00.000Z'),
-      },
-      {
-        orderId: '#ORD-4281',
-        operator: operator._id,
-        vendor: vendorId,
-        commodity: 'Battery Terminals & Connectors',
-        quantity: 6.4,
-        purity: 91.5,
-        buyerName: 'Midwest Smelting',
-        unit: 'MT',
-        status: 'Cancelled',
-        value: 843200,
-        currency: 'INR',
-        manifestDocUrl: '',
-        createdAt: new Date('2023-08-10T16:00:00.000Z'),
-      },
-    ];
-
-    for (const item of sampleOrders) {
-      await Order.create(item);
-    }
-  } catch (err) {
-    console.error('Error auto-seeding sales history for vendor:', err);
-  }
-};
-
-/**
  * @desc    Get Vendor Sales History with server-side filtering and pagination
  * @route   GET /api/vendor-portal/sales-history
  * @access  Private (Vendor only)
@@ -1097,11 +892,6 @@ export const getVendorSalesHistory = async (req, res, next) => {
     }
 
     const vendorId = req.vendorId;
-
-    // Seed sample sales history if no orders exist for this vendor
-    if (process.env.NODE_ENV !== 'test') {
-      await seedSalesHistoryForVendor(vendorId, req.user);
-    }
 
     // Strictly scoped to req.vendorId
     const filter = { vendor: vendorId };
@@ -1211,7 +1001,7 @@ export const getVendorSalesHistory = async (req, res, next) => {
     const resolvedSortField = validSortFields.includes(sortBy) ? sortBy : 'createdAt';
     sort[resolvedSortField] = sortOrder === 'asc' ? 1 : -1;
 
-    const [totalOrders, rawOrders, allMaterials] = await Promise.all([
+    const [totalOrders, rawOrders, allMaterials, allStatuses] = await Promise.all([
       Order.countDocuments(filter),
       Order.find(filter)
         .populate('operator', 'fullName jobTitle email companyName')
@@ -1220,25 +1010,25 @@ export const getVendorSalesHistory = async (req, res, next) => {
         .limit(parsedLimit)
         .lean(),
       Order.distinct('commodity', { vendor: vendorId }),
+      Order.distinct('status', { vendor: vendorId }),
     ]);
 
     const totalPages = Math.ceil(totalOrders / parsedLimit) || 1;
 
-    const orders = rawOrders.map((o) => {
-      let displayStatus = 'Processing';
-      const s = (o.status || '').toLowerCase();
-      if (s === 'completed' || s === 'delivered') displayStatus = 'Completed';
-      else if (s === 'in-transit' || s === 'on the way') displayStatus = 'In-Transit';
-      else if (s === 'dispatched' || s === 'processing') displayStatus = 'Dispatched';
-      else if (s === 'cancelled') displayStatus = 'Cancelled';
-      else if (s === 'awaiting docs' || s === 'awaiting-docs') displayStatus = 'Awaiting Docs';
-      else displayStatus = o.status;
+    const toDisplayStatus = (rawStatus) => {
+      const s = (rawStatus || '').toLowerCase();
+      if (s === 'completed' || s === 'delivered') return 'Completed';
+      if (s === 'in-transit' || s === 'on the way') return 'In-Transit';
+      if (s === 'dispatched' || s === 'processing') return 'Dispatched';
+      if (s === 'cancelled') return 'Cancelled';
+      if (s === 'awaiting docs' || s === 'awaiting-docs') return 'Awaiting Docs';
+      return rawStatus;
+    };
 
-      const buyer =
-        o.buyerName ||
-        o.operator?.companyName ||
-        o.operator?.fullName ||
-        'Standard Lead Corp';
+    const orders = rawOrders.map((o) => {
+      const displayStatus = toDisplayStatus(o.status);
+
+      const buyer = o.buyerName || o.operator?.companyName || o.operator?.fullName || '';
 
       const docUrl = o.manifestDocUrl || o.uploadedDocUrl || '';
       const hasDocument = Boolean(docUrl) && displayStatus !== 'Cancelled';
@@ -1255,7 +1045,7 @@ export const getVendorSalesHistory = async (req, res, next) => {
         materialType: o.commodity,
         quantity: o.quantity,
         unit: o.unit || 'MT',
-        purity: o.purity ?? 98.5,
+        purity: o.purity ?? null,
         buyer,
         value: o.value,
         currency: o.currency || 'INR',
@@ -1281,7 +1071,7 @@ export const getVendorSalesHistory = async (req, res, next) => {
       },
       filterOptions: {
         materials: allMaterials.filter(Boolean),
-        statuses: ['Completed', 'In-Transit', 'Dispatched', 'Cancelled'],
+        statuses: [...new Set(allStatuses.filter(Boolean).map(toDisplayStatus))],
       },
     });
   } catch (error) {

@@ -4,6 +4,8 @@
  * Usage (from /backend):
  *   npm run seed:orders -- --email operator@example.com   seed / refresh the sample orders
  *   npm run seed:orders -- --email operator@example.com --clean   remove only the seeded orders
+ *   npm run seed:orders -- --email operator@example.com --vendor-email vendor@example.com
+ *       attach every seeded order to that one vendor, so its Sales History has data to page through
  *
  * - --email may be omitted when the database has exactly one operator account.
  * - Orders are attached to that operator's own vendors (add vendors first).
@@ -256,7 +258,15 @@ const run = async () => {
     }
 
     // Vendors belonging to this operator
-    const vendors = await Vendor.find({ addedBy: operator._id }).select('_id');
+    const vendorEmail = getArg('vendor-email')?.toLowerCase().trim();
+    let vendors;
+    if (vendorEmail) {
+      const vendor = await Vendor.findOne({ secureEmail: vendorEmail }).select('_id');
+      if (!vendor) throw new Error(`No vendor record found with secure email ${vendorEmail}`);
+      vendors = [vendor];
+    } else {
+      vendors = await Vendor.find({ addedBy: operator._id }).select('_id');
+    }
     if (vendors.length === 0) {
       throw new Error('This operator has no vendors yet. Add at least one vendor first, then re-run.');
     }
