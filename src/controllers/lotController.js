@@ -655,7 +655,7 @@ export const placeLotOffer = async (req, res, next) => {
 
     return res.status(201).json({
       success: true,
-      message: 'Offer placed successfully and sent to vendor.',
+      message: 'Order placed successfully and sent to vendor.',
       bid,
     });
   } catch (error) {
