@@ -617,7 +617,7 @@ export const placeLotOffer = async (req, res, next) => {
       proposedRate: rate,
       proposedQuantity: qty,
       totalValue: totalVal,
-      notes: notes || `Direct offer placed on Lot ${lot.lotId}`,
+      notes: notes || `Direct order placed on Lot ${lot.lotId}`,
       status: 'pending',
       operator: operatorId,
     });
@@ -642,7 +642,7 @@ export const placeLotOffer = async (req, res, next) => {
         sender: operatorId,
         senderModel: 'User',
         messageType: 'bid_received',
-        text: `New offer placed for Lot ${lot.lotId}: $${rate.toFixed(2)}/kg ($${totalVal.toLocaleString()} total for ${qty} MT).`,
+        text: `New order placed for Lot ${lot.lotId}: $${rate.toFixed(2)}/kg ($${totalVal.toLocaleString()} total for ${qty} MT).`,
         bidRef: bid._id,
       });
 

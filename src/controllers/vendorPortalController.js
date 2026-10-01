@@ -157,7 +157,7 @@ export const getVendorOverview = async (req, res, next) => {
     // Active Negotiations (Bids list)
     // -------------------------------------------------------------
     let activeNegotiations = bids.map((b) => {
-      let badge = 'PENDING BIDS';
+      let badge = 'PENDING ORDERS';
       if (b.status === 'countered') badge = 'COUNTER OFFER';
       else if (b.notes && b.notes.toLowerCase().includes('logistics')) badge = 'REVIEWING';
 
@@ -189,7 +189,7 @@ export const getVendorOverview = async (req, res, next) => {
           unitPricePerKg: 1.98,
           amount: 89100,
           status: 'pending',
-          statusBadge: 'PENDING BIDS',
+          statusBadge: 'PENDING ORDERS',
           priceDisplay: 'LATEST: $1,980/mt',
           notes: '',
         },
@@ -435,7 +435,7 @@ export const respondToOrderApproval = async (req, res, next) => {
     if (!bid) {
       return res.status(404).json({
         success: false,
-        message: 'Bid/Order offer not found or unauthorized.',
+        message: 'Order request not found or unauthorized.',
       });
     }
 
@@ -467,7 +467,7 @@ export const respondToOrderApproval = async (req, res, next) => {
           senderRole: 'vendor',
           senderName: req.vendor?.companyName || 'Vendor',
           type: 'text',
-          content: `✅ Bid Approved by Seller! Order #${newOrder.orderId} created for ${bid.quantityMT} MT of ${bid.material} ($${bid.amount.toLocaleString()}).`,
+          content: `✅ Order Approved by Seller! Order #${newOrder.orderId} created for ${bid.quantityMT} MT of ${bid.material} ($${bid.amount.toLocaleString()}).`,
           bid: bid._id,
           readBy: [req.user._id],
         });
@@ -482,7 +482,7 @@ export const respondToOrderApproval = async (req, res, next) => {
 
       return res.status(200).json({
         success: true,
-        message: 'Offer approved and purchase order created successfully!',
+        message: 'Order approved and purchase order created successfully!',
         order: newOrder,
       });
     } else if (action === 'counter') {
@@ -537,7 +537,7 @@ export const respondToOrderApproval = async (req, res, next) => {
           senderRole: 'vendor',
           senderName: req.vendor?.companyName || 'Vendor',
           type: 'text',
-          content: `❌ Offer Declined by Vendor for Lot ${bid.lotId}.`,
+          content: `❌ Order Request Declined by Vendor for Lot ${bid.lotId}.`,
           bid: bid._id,
           readBy: [req.user._id],
         });
@@ -552,7 +552,7 @@ export const respondToOrderApproval = async (req, res, next) => {
 
       return res.status(200).json({
         success: true,
-        message: 'Offer declined.',
+        message: 'Order request declined.',
       });
     }
 

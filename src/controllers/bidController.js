@@ -40,7 +40,7 @@ export const createBid = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Quantity in MT must be greater than 0' });
     }
     if (!unitPricePerKg || Number(unitPricePerKg) <= 0) {
-      return res.status(400).json({ success: false, message: 'Unit price ($/kg) must be greater than 0' });
+      return res.status(400).json({ success: false, message: 'Order price ($/kg) must be greater than 0' });
     }
 
     const vendor = await Vendor.findById(vendorId);
@@ -105,7 +105,7 @@ export const createBid = async (req, res, next) => {
     }
 
     // 3. Automatically create a "bid_received" type message linking the real Bid record
-    const messageContent = `Bid Received: $${calculatedAmount.toLocaleString()} for ${numQty} MT of ${material.trim()} (Rate: $${numPrice.toFixed(2)}/kg)`;
+    const messageContent = `Order Request Received: $${calculatedAmount.toLocaleString()} for ${numQty} MT of ${material.trim()} (Rate: $${numPrice.toFixed(2)}/kg)`;
 
     const message = await Message.create({
       conversation: conversation._id,
@@ -139,7 +139,7 @@ export const createBid = async (req, res, next) => {
 
     return res.status(201).json({
       success: true,
-      message: 'Bid created successfully and notification sent to conversation thread',
+      message: 'Order placed successfully and notification sent to conversation thread',
       data: {
         bid,
         message: populatedMessage,
@@ -306,7 +306,7 @@ export const counterBid = async (req, res, next) => {
     if (resolvedTurn !== 'operator') {
       return res.status(400).json({
         success: false,
-        message: "It is currently the vendor's turn to respond to the pending offer.",
+        message: "It is currently the vendor's turn to respond to the pending order request.",
       });
     }
 
@@ -317,7 +317,7 @@ export const counterBid = async (req, res, next) => {
       if (Math.abs(bidUpdatedTime - expectedTime) > 1000) {
         return res.status(409).json({
           success: false,
-          message: 'This deal was updated by the other party just now. The card has been refreshed with the latest offer.',
+          message: 'This deal was updated by the other party just now. The card has been refreshed with the latest order request.',
         });
       }
     }
@@ -428,11 +428,11 @@ export const acceptBid = async (req, res, next) => {
     const bid = await Bid.findById(req.params.id);
 
     if (!bid) {
-      return res.status(404).json({ success: false, message: 'Bid not found' });
+      return res.status(404).json({ success: false, message: 'Order request not found' });
     }
 
     if (bid.operator.toString() !== operatorId) {
-      return res.status(403).json({ success: false, message: 'Forbidden: You do not own this bid' });
+      return res.status(403).json({ success: false, message: 'Forbidden: You do not own this order request' });
     }
 
     if (bid.status === 'accepted' || bid.status === 'declined') {
@@ -457,7 +457,7 @@ export const acceptBid = async (req, res, next) => {
         senderRole: 'operator',
         senderName: req.user.fullName || 'Operator',
         type: 'text',
-        content: `✅ Bid Accepted: Offer of $${bid.amount.toLocaleString()} for ${bid.quantityMT} MT (${bid.lotId}) was accepted. Order will now proceed to fulfillment.`,
+        content: `✅ Order Accepted: Order request of $${bid.amount.toLocaleString()} for ${bid.quantityMT} MT (${bid.lotId}) was accepted. Order will now proceed to fulfillment.`,
         bid: bid._id,
         readBy: [req.user._id],
       });
@@ -474,7 +474,7 @@ export const acceptBid = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      message: 'Bid accepted successfully',
+      message: 'Order accepted successfully',
       data: bid,
     });
   } catch (error) {
@@ -496,11 +496,11 @@ export const declineBid = async (req, res, next) => {
     const bid = await Bid.findById(id);
 
     if (!bid) {
-      return res.status(404).json({ success: false, message: 'Bid not found' });
+      return res.status(404).json({ success: false, message: 'Order request not found' });
     }
 
     if (bid.operator.toString() !== operatorId) {
-      return res.status(403).json({ success: false, message: 'Forbidden: You do not own this bid' });
+      return res.status(403).json({ success: false, message: 'Forbidden: You do not own this order request' });
     }
 
     if (bid.status === 'accepted' || bid.status === 'declined') {
@@ -548,7 +548,7 @@ export const declineBid = async (req, res, next) => {
     });
 
     if (conversation) {
-      const messageContent = `❌ Bid Declined: Offer of $${bid.amount.toLocaleString()} for ${bid.quantityMT} MT (${bid.lotId}) was declined${cleanReason ? ` (Reason: "${cleanReason}")` : ''}.`;
+      const messageContent = `❌ Order Declined: Order request of $${bid.amount.toLocaleString()} for ${bid.quantityMT} MT (${bid.lotId}) was declined${cleanReason ? ` (Reason: "${cleanReason}")` : ''}.`;
 
       const message = await Message.create({
         conversation: conversation._id,
@@ -573,7 +573,7 @@ export const declineBid = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      message: 'Deal declined successfully.',
+      message: 'Order declined successfully.',
       data: bid,
     });
   } catch (error) {
