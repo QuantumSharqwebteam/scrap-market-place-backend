@@ -268,9 +268,9 @@ const runTests = async () => {
   await getLots({ user: operatorUser, query: { purityGrade: 'unobtainium' } }, badGradeRes, () => {});
   assert(badGradeRes.statusCode === 400, 'Lots Filters: Unknown purity grade rejected with 400');
 
-  const badPriceRes = createMockRes();
-  await getLots({ user: operatorUser, query: { minPrice: '5', maxPrice: '2' } }, badPriceRes, () => {});
-  assert(badPriceRes.statusCode === 400, 'Lots Filters: Min price above max price rejected with 400');
+  const zeroPriceRes = createMockRes();
+  await getLots({ user: operatorUser, query: { minPrice: '5', maxPrice: '2' } }, zeroPriceRes, () => {});
+  assert(zeroPriceRes.statusCode === 400, 'Lots Filters: Min price above max price rejected with 400');
 
   // "Current bid" shows only this operator's own latest bid
   const firstLot = mockLots[0];
@@ -423,11 +423,39 @@ const runTests = async () => {
     offerRes,
     (err) => {}
   );
+  const orderMessages = mockMessages.filter((m) => String(m.conversation) === String(offerRes.body?.conversationId));
   assert(
     offerRes.statusCode === 201 &&
-    offerRes.body?.bid?.proposedRate === 1.95 &&
-    mockMessages.length > 0,
-    'Place Offer: Creates real bid record and posts notification to vendor conversation'
+    offerRes.body?.bid?.unitPricePerKg === 1.95 &&
+    offerRes.body?.bid?.quantityMT === 40 &&
+    offerRes.body?.bid?.amount === 78000 &&
+    offerRes.body?.bid?.currentTurn === 'vendor' &&
+    Boolean(offerRes.body?.conversationId),
+    'Place Order: Creates the order request with price, quantity and total, and returns the conversation id'
+  );
+  assert(
+    orderMessages.length === 2 &&
+    orderMessages[0].type === 'text' &&
+    orderMessages[0].content.includes('40 MT') && orderMessages[0].content.includes('$1.95/kg') &&
+    orderMessages[1].type === 'bid_received' &&
+    orderMessages[1].content === 'NEW ORDER RECEIVED: $78,000.00 USD' &&
+    orderMessages.every((m) => m.senderRole === 'operator' && m.senderName && m.sender),
+    'Place Order: Posts the opening message and the "NEW ORDER RECEIVED" banner into the seller thread'
+  );
+  assert(
+    mockConversations.find((c) => String(c._id) === String(offerRes.body?.conversationId))?.lotTitle ===
+      `${mockLots[0].lotId} - 40 MT ${mockLots[0].material}`,
+    'Place Order: Conversation carries the lot / batch subtitle for the conversation list'
+  );
+  const zeroOrderPriceRes = createMockRes();
+  await placeLotOffer(
+    { params: { id: 'lot_9044' }, user: operatorUser, body: { proposedRate: 0, proposedQuantity: 10 } },
+    zeroOrderPriceRes,
+    () => {}
+  );
+  assert(
+    zeroOrderPriceRes.statusCode === 400 && zeroOrderPriceRes.body?.message === 'Order price must be greater than zero',
+    'Place Order: A zero price is rejected with a clear message'
   );
 
   // Test 4: POST /api/lots/:id/messages (Message Seller)
@@ -442,8 +470,10 @@ const runTests = async () => {
     (err) => {}
   );
   assert(
-    msgRes.statusCode === 200 && msgRes.body?.conversationId && msgRes.body?.message?.text.includes('Friday'),
-    'Message Seller: Starts conversation thread and sends inquiry message to vendor'
+    msgRes.statusCode === 200 && msgRes.body?.conversationId && msgRes.body?.message?.content.includes('Friday') &&
+      msgRes.body.message.type === 'text' && msgRes.body.message.senderRole === 'operator' &&
+      msgRes.body.message.senderName === 'Marcus Chen' && msgRes.body.message.sender,
+    'Message Seller: Starts conversation thread and sends inquiry message to vendor (valid message fields)'
   );
 
   // Test 5: Review Submission without completed order -> Blocked 403

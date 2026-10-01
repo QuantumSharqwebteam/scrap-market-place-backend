@@ -18,6 +18,12 @@ const conversationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Message',
     },
+    // Batch / lot the latest order was placed on, shown under the vendor name in the list
+    lotTitle: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     lastMessageText: {
       type: String,
       default: '',

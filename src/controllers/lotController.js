@@ -9,6 +9,7 @@ import ListingOption from '../models/ListingOption.js';
 import { uploadBufferToS3, deleteObjectFromS3 } from '../services/s3Service.js';
 import { LOT_PHOTO_TYPES, MAX_LOT_PHOTO_SIZE } from '../middleware/uploadMiddleware.js';
 import User from '../models/User.js';
+import { emitToConversation, emitToUser } from '../socket.js';
 
 // Seed Initial Marketplace Lots if Database has none
 // Escape user-supplied text so it is matched literally inside a RegExp
@@ -589,74 +590,109 @@ export const getRelatedLots = async (req, res, next) => {
 };
 
 /**
- * @desc    Submit an offer/bid on a lot (integrates into Bid & Order workflow)
+ * @desc    Place an order on a lot: creates the order request, opens (or reuses) the conversation
+ *          with the seller and posts the opening message plus the "new order" banner
  * @route   POST /api/lots/:id/offers
  * @access  Private (Operator only)
  */
 export const placeLotOffer = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { proposedRate, proposedQuantity, notes } = req.body;
+    const { proposedRate, proposedQuantity, notes } = req.body || {};
     const operatorId = req.user._id || req.user.id;
 
     const lot = await Lot.findById(id).populate('vendor');
     if (!lot) {
       return res.status(404).json({ success: false, message: 'Lot not found' });
     }
+    if (!lot.vendor) {
+      return res.status(400).json({ success: false, message: 'This lot has no seller to place an order with' });
+    }
 
-    const rate = Number(proposedRate || lot.pricePerKg);
-    const qty = Number(proposedQuantity || lot.quantity);
-    const totalVal = Math.round(qty * 1000 * rate);
+    const rate = Number(proposedRate ?? lot.pricePerKg);
+    const qty = Number(proposedQuantity ?? lot.quantity);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      return res.status(400).json({ success: false, message: 'Order price must be greater than zero' });
+    }
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return res.status(400).json({ success: false, message: 'Order quantity must be greater than zero' });
+    }
 
-    // Create Bid Record
+    const totalVal = Number((qty * 1000 * rate).toFixed(2));
+    const totalLabel = totalVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const cleanNotes = (notes || '').trim() || `Direct order placed on Lot ${lot.lotId}`;
+    const operatorName = req.user.fullName || 'Operator';
+
+    // 1. The order request (waiting on the seller)
     const bid = await Bid.create({
-      dealId: `deal_${Date.now()}`,
+      vendor: lot.vendor._id,
+      operator: operatorId,
+      lot: lot._id,
       lotId: lot.lotId,
       batchTitle: lot.title,
       material: lot.material,
-      proposedRate: rate,
-      proposedQuantity: qty,
-      totalValue: totalVal,
-      notes: notes || `Direct order placed on Lot ${lot.lotId}`,
+      quantityMT: qty,
+      unitPricePerKg: rate,
+      amount: totalVal,
+      currency: 'USD',
       status: 'pending',
-      operator: operatorId,
+      currentTurn: 'vendor',
+      lastActionBy: 'operator',
+      notes: cleanNotes,
+      history: [
+        { proposedBy: 'operator', unitPricePerKg: rate, quantityMT: qty, amount: totalVal, notes: cleanNotes, createdAt: new Date() },
+      ],
     });
 
-    // Also get or create Conversation with Vendor and post offer notification
-    if (lot.vendor) {
-      let conversation = await Conversation.findOne({
-        operator: operatorId,
-        vendor: lot.vendor._id,
-      });
-
-      if (!conversation) {
-        conversation = await Conversation.create({
-          operator: operatorId,
-          vendor: lot.vendor._id,
-          unreadCount: 0,
-        });
-      }
-
-      const msgDoc = await Message.create({
-        conversation: conversation._id,
-        sender: operatorId,
-        senderModel: 'User',
-        messageType: 'bid_received',
-        text: `New order placed for Lot ${lot.lotId}: $${rate.toFixed(2)}/kg ($${totalVal.toLocaleString()} total for ${qty} MT).`,
-        bidRef: bid._id,
-      });
-
-      conversation.lastMessage = msgDoc._id;
-      conversation.lastMessageText = `New offer placed on Lot ${lot.lotId}`;
-      conversation.lastMessageType = 'bid_received';
-      conversation.lastMessageAt = new Date();
-      await conversation.save();
+    // 2. Conversation with the seller (reused when one already exists)
+    let conversation = await Conversation.findOne({ operator: operatorId, vendor: lot.vendor._id });
+    if (!conversation) {
+      conversation = await Conversation.create({ operator: operatorId, vendor: lot.vendor._id });
     }
+
+    // 3. Opening message + order banner
+    const openingMessage = await Message.create({
+      conversation: conversation._id,
+      sender: operatorId,
+      senderRole: 'operator',
+      senderName: operatorName,
+      type: 'text',
+      content: `We've reviewed your listing for ${qty} MT of ${lot.material}. We are placing an order at $${rate.toFixed(2)}/kg ($${totalLabel} USD total).`,
+      readBy: [operatorId],
+    });
+    const bannerMessage = await Message.create({
+      conversation: conversation._id,
+      sender: operatorId,
+      senderRole: 'operator',
+      senderName: operatorName,
+      type: 'bid_received',
+      content: `NEW ORDER RECEIVED: $${totalLabel} USD`,
+      bid: bid._id,
+      readBy: [operatorId],
+    });
+
+    conversation.lastMessage = bannerMessage._id;
+    conversation.lastMessageText = bannerMessage.content;
+    conversation.lastMessageType = 'bid_received';
+    conversation.lastMessageAt = bannerMessage.createdAt || new Date();
+    conversation.lotTitle = `${lot.lotId} - ${qty} MT ${lot.material}`;
+    conversation.unreadCountVendor = (conversation.unreadCountVendor || 0) + 2;
+    await conversation.save();
+
+    // 4. Real-time updates for anyone already viewing the thread
+    emitToConversation(conversation._id.toString(), 'new_message', openingMessage);
+    emitToConversation(conversation._id.toString(), 'new_message', { ...(bannerMessage.toObject?.() || bannerMessage), bid });
+    emitToUser(String(operatorId), 'conversation_updated', {
+      conversationId: conversation._id.toString(),
+      lastMessage: bannerMessage,
+      lastMessageAt: conversation.lastMessageAt,
+    });
 
     return res.status(201).json({
       success: true,
       message: 'Order placed successfully and sent to vendor.',
       bid,
+      conversationId: conversation._id,
     });
   } catch (error) {
     next(error);
@@ -688,26 +724,37 @@ export const startLotMessageThread = async (req, res, next) => {
       conversation = await Conversation.create({
         operator: operatorId,
         vendor: lot.vendor._id,
-        unreadCount: 0,
       });
     }
 
-    const text = initialMessage || `Inquiry regarding Lot ${lot.lotId} (${lot.title}) - ${lot.quantity} MT ${lot.material}.`;
+    const text =
+      (typeof initialMessage === 'string' && initialMessage.trim()) ||
+      `Inquiry regarding Lot ${lot.lotId} (${lot.title}) - ${lot.quantity} MT ${lot.material}.`;
 
     const message = await Message.create({
       conversation: conversation._id,
       sender: operatorId,
-      senderModel: 'User',
-      messageType: 'text',
-      text,
+      senderRole: 'operator',
+      senderName: req.user.fullName || 'Operator',
+      type: 'text',
+      content: text,
+      readBy: [operatorId],
     });
 
     conversation.lastMessage = message._id;
     conversation.lastMessageText = text;
     conversation.lastMessageType = 'text';
-    conversation.lastMessageAt = new Date();
+    conversation.lastMessageAt = message.createdAt || new Date();
+    conversation.lotTitle = `${lot.lotId} - ${lot.quantity} MT ${lot.material}`;
+    conversation.unreadCountVendor = (conversation.unreadCountVendor || 0) + 1;
     await conversation.save();
 
+    emitToConversation(conversation._id.toString(), 'new_message', message);
+    emitToUser(String(operatorId), 'conversation_updated', {
+      conversationId: conversation._id.toString(),
+      lastMessage: message,
+      lastMessageAt: conversation.lastMessageAt,
+    });
 
     return res.status(200).json({
       success: true,
