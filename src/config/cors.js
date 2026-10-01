@@ -28,13 +28,18 @@ export const getAllowedOrigins = () => {
 
 export const isOriginAllowed = (origin) => !origin || getAllowedOrigins().includes(normalise(origin));
 
-const originCheck = (origin, callback) => callback(null, isOriginAllowed(origin));
+const originCheck = (origin, callback) => {
+  const allowed = isOriginAllowed(origin);
+  if (!allowed) console.warn(`[CORS Blocked]: Origin ${origin} is not in the allow-list`, getAllowedOrigins());
+  callback(null, allowed);
+};
 
 export const corsOptions = {
   origin: originCheck,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+  optionsSuccessStatus: 200,
 };
 
 export const socketCorsOptions = {
