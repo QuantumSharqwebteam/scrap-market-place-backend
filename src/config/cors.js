@@ -1,0 +1,40 @@
+/**
+ * CORS allow-list shared by the REST API and Socket.io.
+ *
+ * Allowed browser origins come from the environment:
+ *   CLIENT_URL / FRONTEND_URL  one origin or a comma-separated list,
+ *                              e.g. https://main.d3md40xvmdl9r9.amplifyapp.com
+ * Local dev origins (Vite on 5173, 3000) are only added outside production.
+ * Requests without an Origin header (curl, server-to-server, mobile apps) are allowed.
+ */
+
+const DEV_ORIGINS = ['http://localhost:5173', 'http://localhost:3000'];
+
+const normalise = (value) => String(value).trim().replace(/\/+$/, '');
+
+export const getAllowedOrigins = () => {
+  const fromEnv = [process.env.CLIENT_URL, process.env.FRONTEND_URL]
+    .filter(Boolean)
+    .flatMap((value) => String(value).split(','))
+    .map(normalise)
+    .filter(Boolean);
+  const dev = process.env.NODE_ENV === 'production' ? [] : DEV_ORIGINS;
+  return [...new Set([...fromEnv, ...dev])];
+};
+
+export const isOriginAllowed = (origin) => !origin || getAllowedOrigins().includes(normalise(origin));
+
+const originCheck = (origin, callback) => callback(null, isOriginAllowed(origin));
+
+export const corsOptions = {
+  origin: originCheck,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+};
+
+export const socketCorsOptions = {
+  origin: originCheck,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+};

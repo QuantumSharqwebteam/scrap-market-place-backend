@@ -27,7 +27,8 @@
     "test:order-manifest": "node test-order-manifest.js",
     "test:conversation-documents": "node test-conversation-documents.js",
     "test:purchase-history": "node test-purchase-history.js",
-    "test:currency": "node test-currency.js"
+    "test:currency": "node test-currency.js",
+    "test:cors": "node test-cors.js"
   },
   "keywords": [
     "mern",

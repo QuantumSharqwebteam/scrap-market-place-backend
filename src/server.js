@@ -17,6 +17,7 @@ import reviewRoutes from './routes/reviewRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
 import vendorPortalRoutes from './routes/vendorPortalRoutes.js';
 import { initSocket } from './socket.js';
+import { corsOptions, getAllowedOrigins } from './config/cors.js';
 import { errorHandler } from './middleware/errorHandler.js';
 
 // Load environment variables
@@ -31,6 +32,12 @@ if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
   }
 }
 
+// In production the browser origin (e.g. the Amplify URL) must be listed in CLIENT_URL
+if (process.env.NODE_ENV === 'production' && getAllowedOrigins().length === 0) {
+  console.error('CLIENT_URL is not set: every browser request from your frontend will be blocked by CORS.');
+  console.error('Set CLIENT_URL to your deployed frontend URL (comma-separate several origins).');
+}
+
 // Connect to MongoDB
 connectDB();
 
@@ -41,12 +48,7 @@ const httpServer = http.createServer(app);
 initSocket(httpServer);
 
 // Middleware
-app.use(cors({
-  origin: process.env.CLIENT_URL || 'http://localhost:5173',
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-}));
+app.use(cors(corsOptions));
 app.use(express.json());
 
 // API Status Route
