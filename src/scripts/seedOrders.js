@@ -60,6 +60,20 @@ const STATUS_PLAN = [
   ...Array(4).fill('Delivered'),
 ];
 
+// Sample manifest details (carrier, packing, destination) for the seeded orders
+const GRADES = ['Industrial', 'Grade A Industrial', 'Smelter Grade'];
+const PACKING = [
+  'Stacked on Pallets (Standard ISPM 15)',
+  'Shrink-wrapped pallets (approx 1 MT each)',
+  'Steel strapped bundles',
+];
+const CARRIERS = [
+  { carrierName: 'Global Logistics Corp.', driverName: 'Marcus V.', vehicleId: 'LC-9042' },
+  { carrierName: 'Northline Freight', driverName: 'Elena R.', vehicleId: 'NF-3318' },
+  { carrierName: 'Prairie Haul Co.', driverName: 'Tom K.', vehicleId: 'PH-7751' },
+];
+const DESTINATION_ADDRESSES = ['1902 Industrial Way, Allentown, PA', '640 Foundry Rd, Toledo, OH'];
+
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
@@ -107,12 +121,19 @@ export const buildOrderSpecs = ({ operatorId, vendorIds, buyerName = '', now = n
       expectedDate,
       value,
       currency: 'USD',
+      batchId: `LT-BAT-${9000 + i}`,
+      grade: GRADES[i % GRADES.length],
+      packingDetails: PACKING[i % PACKING.length],
+      destinationAddress: DESTINATION_ADDRESSES[i % DESTINATION_ADDRESSES.length],
+      arrivalWindowStart: expectedDate,
+      arrivalWindowEnd: new Date(expectedDate.getTime() + 2.5 * 60 * 60 * 1000),
       notes: `${SEED_TAG} Sample order for pagination testing`,
       createdAt,
       trackingHistory: [{ status: 'Order Placed', note: 'Order created', timestamp: createdAt }],
     };
 
     if (status !== 'Processing' && status !== 'Awaiting Docs') {
+      Object.assign(spec, CARRIERS[i % CARRIERS.length]);
       spec.purityVerifiedAt = new Date(createdAt.getTime() + 1 * DAY);
       spec.pickupScheduledAt = new Date(createdAt.getTime() + 1.5 * DAY);
       spec.pickupDate = new Date(createdAt.getTime() + 3 * DAY);

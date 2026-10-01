@@ -159,6 +159,18 @@ const orderSchema = new mongoose.Schema(
       type: [trackingEventSchema],
       default: [],
     },
+    // Manifest details (optional; anything left empty is shown as "not recorded")
+    batchId: { type: String, default: '', trim: true },
+    grade: { type: String, default: '', trim: true },
+    packingDetails: { type: String, default: '', trim: true },
+    originFacility: { type: String, default: '', trim: true },
+    carrierName: { type: String, default: '', trim: true },
+    driverName: { type: String, default: '', trim: true },
+    vehicleId: { type: String, default: '', trim: true },
+    destinationFacilityName: { type: String, default: '', trim: true },
+    destinationAddress: { type: String, default: '', trim: true },
+    arrivalWindowStart: { type: Date, default: null },
+    arrivalWindowEnd: { type: Date, default: null },
   },
   {
     timestamps: true,

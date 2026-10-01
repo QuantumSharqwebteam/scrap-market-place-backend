@@ -2,6 +2,8 @@ import Order from '../models/Order.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
 import OperatorSettings from '../models/OperatorSettings.js';
+import Lot from '../models/Lot.js';
+import { buildOrderManifest } from '../utils/orderManifest.js';
 import { emitToUser, getIO } from '../socket.js';
 
 /**
@@ -301,9 +303,21 @@ export const getOrderById = async (req, res, next) => {
       return res.status(404).json({ message: 'Order not found' });
     }
 
+    // Manifest view: specs from the lot the order was placed on, destination from the operator's profile
+    const lot = order.bid?.lotId ? await Lot.findOne({ lotId: order.bid.lotId }).lean() : null;
+    const operatorSettings = await OperatorSettings.findOne({ operator: order.operator?._id || order.operator })
+      .select('procurementProfile.facilityName')
+      .lean();
+    const manifest = buildOrderManifest({
+      order,
+      lot,
+      destinationFacilityName: operatorSettings?.procurementProfile?.facilityName || '',
+    });
+
     res.status(200).json({
       success: true,
       order,
+      manifest,
     });
   } catch (error) {
     next(error);
