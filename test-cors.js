@@ -40,6 +40,12 @@ assert(decide(corsOptions, AMPLIFY) === true && decide(corsOptions, 'https://exa
 assert(decide(socketCorsOptions, AMPLIFY) === true && decide(socketCorsOptions, 'https://example.org') === false, 'Socket.io uses the same allow-list');
 assert(corsOptions.credentials === true && corsOptions.allowedHeaders.includes('Authorization') && corsOptions.allowedHeaders.includes('X-Requested-With'), 'Credentials and the Authorization header are allowed');
 
+// The deployed frontend works even when no CLIENT_URL is configured
+delete process.env.CLIENT_URL;
+delete process.env.FRONTEND_URL;
+assert(isOriginAllowed(AMPLIFY) && !isOriginAllowed('https://example.org'), 'Deployed frontend origin is allowed without CLIENT_URL; others stay blocked');
+process.env.CLIENT_URL = `${AMPLIFY}/, https://www.example.com`;
+
 // FRONTEND_URL works too
 process.env.FRONTEND_URL = 'https://app.example.com';
 assert(isOriginAllowed('https://app.example.com'), 'FRONTEND_URL is also honoured');
