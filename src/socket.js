@@ -1,9 +1,30 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import User from './models/User.js';
+import Vendor from './models/Vendor.js';
+import Conversation from './models/Conversation.js';
 import { socketCorsOptions } from './config/cors.js';
 
 let io = null;
+
+/**
+ * True when the user is the operator or the vendor of the conversation.
+ * Mirrors the REST checks in messageController / conversationController.
+ */
+export const isConversationParticipant = async (user, conversationId) => {
+  if (!mongoose.isValidObjectId(conversationId)) return false;
+  const conversation = await Conversation.findById(conversationId).select('operator vendor').lean();
+  if (!conversation) return false;
+
+  if ((user.role || '').toLowerCase() === 'vendor') {
+    const vendor = user.vendor
+      ? { _id: user.vendor }
+      : await Vendor.findOne({ $or: [{ user: user._id }, { secureEmail: (user.email || '').toLowerCase() }] }).select('_id').lean();
+    return Boolean(vendor) && String(conversation.vendor) === String(vendor._id);
+  }
+  return String(conversation.operator) === String(user._id);
+};
 
 /**
  * Initialize Socket.io server with authentication and room management
@@ -56,12 +77,19 @@ export const initSocket = (httpServer) => {
     // Join personal user room for direct notifications
     socket.join(`user_${userId}`);
 
-    // Join a specific conversation room
-    socket.on('join_conversation', (conversationId) => {
-      if (conversationId) {
+    // Join a specific conversation room (participants only)
+    socket.on('join_conversation', async (conversationId) => {
+      if (!conversationId) return;
+      try {
+        if (!(await isConversationParticipant(socket.user, conversationId))) {
+          console.warn(`🚫 User ${userId} denied access to conversation ${conversationId}`);
+          return;
+        }
         const roomName = `conversation_${conversationId}`;
         socket.join(roomName);
         console.log(`👤 User ${socket.user.fullName} joined room: ${roomName}`);
+      } catch (err) {
+        console.warn(`join_conversation failed: ${err.message}`);
       }
     });
 
@@ -75,8 +103,9 @@ export const initSocket = (httpServer) => {
     });
 
     // Typing indicators
-    socket.on('typing', ({ conversationId }) => {
-      if (conversationId) {
+    // Typing indicators are only relayed from sockets that were allowed into the room
+    socket.on('typing', ({ conversationId } = {}) => {
+      if (conversationId && socket.rooms.has(`conversation_${conversationId}`)) {
         socket.to(`conversation_${conversationId}`).emit('user_typing', {
           conversationId,
           userId,
@@ -85,8 +114,8 @@ export const initSocket = (httpServer) => {
       }
     });
 
-    socket.on('stop_typing', ({ conversationId }) => {
-      if (conversationId) {
+    socket.on('stop_typing', ({ conversationId } = {}) => {
+      if (conversationId && socket.rooms.has(`conversation_${conversationId}`)) {
         socket.to(`conversation_${conversationId}`).emit('user_stop_typing', {
           conversationId,
           userId,

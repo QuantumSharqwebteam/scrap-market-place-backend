@@ -3,6 +3,7 @@ import Conversation from './src/models/Conversation.js';
 import { uploadConversationDocument } from './src/controllers/conversationController.js';
 
 process.env.NODE_ENV = 'test';
+process.env.AWS_BUCKET_NAME = process.env.AWS_BUCKET_NAME || 'test-bucket';
 
 let passed = 0;
 let failed = 0;

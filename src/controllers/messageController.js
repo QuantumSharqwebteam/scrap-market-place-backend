@@ -88,7 +88,15 @@ export const sendMessage = async (req, res, next) => {
 
     let resolvedBid = null;
     if (type === 'bid_received' || bidId) {
-      resolvedBid = await Bid.findById(bidId);
+      // Only a deal that belongs to this conversation can be attached to a message
+      resolvedBid = bidId ? await Bid.findById(bidId) : null;
+      const bidBelongsHere =
+        resolvedBid &&
+        String(resolvedBid.operator) === String(conversation.operator) &&
+        String(resolvedBid.vendor) === String(conversation.vendor?._id || conversation.vendor);
+      if (!bidBelongsHere) {
+        return res.status(404).json({ success: false, message: 'Deal not found in this conversation' });
+      }
     }
 
     // Create the new message
