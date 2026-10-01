@@ -21,7 +21,9 @@
     "seed:deals": "node src/scripts/seedActiveDeals.js",
     "seed:deals:clean": "node src/scripts/seedActiveDeals.js --clean",
     "seed:options": "node src/scripts/seedListingOptions.js",
-    "seed:operator-settings": "node src/scripts/seedOperatorSettings.js"
+    "seed:operator-settings": "node src/scripts/seedOperatorSettings.js",
+    "seed:orders": "node src/scripts/seedOrders.js",
+    "test:seed-orders": "node test-seed-orders.js"
   },
   "keywords": [
     "mern",
