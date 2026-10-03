@@ -1223,7 +1223,8 @@ export const getVendorSalesHistory = async (req, res, next) => {
     const resolvedSortField = validSortFields.includes(sortBy) ? sortBy : 'createdAt';
     sort[resolvedSortField] = sortOrder === 'asc' ? 1 : -1;
 
-    const [totalOrders, rawOrders, allMaterials, allStatuses] = await Promise.all([
+    // Overall sales metrics: completed orders for this vendor, independent of the table filters
+    const [totalOrders, rawOrders, allMaterials, allStatuses, salesAgg] = await Promise.all([
       Order.countDocuments(filter),
       Order.find(filter)
         .populate('operator', 'fullName jobTitle email companyName')
@@ -1233,7 +1234,26 @@ export const getVendorSalesHistory = async (req, res, next) => {
         .lean(),
       Order.distinct('commodity', { vendor: vendorId }),
       Order.distinct('status', { vendor: vendorId }),
+      Order.aggregate([
+        { $match: { vendor: vendorId, status: { $in: ['Completed', 'Delivered'] } } },
+        {
+          $group: {
+            _id: null,
+            totalSales: { $sum: { $ifNull: ['$value', 0] } },
+            volumeMT: { $sum: { $ifNull: ['$quantity', 0] } },
+            completedCount: { $sum: 1 },
+          },
+        },
+      ]),
     ]);
+
+    const salesTotals = salesAgg[0] || { totalSales: 0, volumeMT: 0, completedCount: 0 };
+    const metrics = {
+      totalSales: salesTotals.totalSales,
+      completedCount: salesTotals.completedCount,
+      volumeMT: salesTotals.volumeMT,
+      avgRatePerMT: salesTotals.volumeMT > 0 ? salesTotals.totalSales / salesTotals.volumeMT : null,
+    };
 
     const totalPages = Math.ceil(totalOrders / parsedLimit) || 1;
 
@@ -1281,6 +1301,7 @@ export const getVendorSalesHistory = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       orders,
+      metrics,
       pagination: {
         page: parsedPage,
         limit: parsedLimit,
