@@ -16,6 +16,7 @@ const listingOptionSchema = new mongoose.Schema(
         'region',
         'purity_grade',
         'certification',
+        'template_category',
       ],
       index: true,
     },

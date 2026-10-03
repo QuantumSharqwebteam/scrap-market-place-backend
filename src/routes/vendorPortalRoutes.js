@@ -26,6 +26,7 @@ import {
   getListingOptions,
   getVendorLocations,
   getListingTemplates,
+  getMaterialTemplates,
   getActiveDraft,
   saveDraft,
   discardDraft,
@@ -46,6 +47,7 @@ router.use(protect);
 router.get('/listings/options', authorize('vendor'), getListingOptions);
 router.get('/listings/locations', authorize('vendor'), getVendorLocations);
 router.get('/listings/templates', authorize('vendor'), getListingTemplates);
+router.get('/listings/material-templates', authorize('vendor'), getMaterialTemplates);
 router.get('/listings/draft', authorize('vendor'), getActiveDraft);
 router.post('/listings/draft', authorize('vendor'), saveDraft);
 router.delete('/listings/draft/:id', authorize('vendor'), discardDraft);

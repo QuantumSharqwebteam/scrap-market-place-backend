@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import Lot from '../models/Lot.js';
 import Vendor from '../models/Vendor.js';
 import ListingOption from '../models/ListingOption.js';
+import MaterialTemplate from '../models/MaterialTemplate.js';
 
 /**
  * Helper: Resolve vendor record for authenticated user
@@ -185,6 +186,43 @@ export const getListingTemplates = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       data: formatted,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Get the Material Templates Library (pre-configured templates + filter categories)
+ * @route   GET /api/vendor-portal/listings/material-templates
+ * @access  Private (Vendor only)
+ */
+export const getMaterialTemplates = async (req, res, next) => {
+  try {
+    const [templates, categoryOptions] = await Promise.all([
+      MaterialTemplate.find({ isActive: true }).sort({ sortOrder: 1, title: 1 }).lean(),
+      ListingOption.find({ category: 'template_category', isActive: true }).sort({ sortOrder: 1, label: 1 }).lean(),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        categories: categoryOptions.map((c) => ({ value: c.value, label: c.label })),
+        templates: templates.map((t) => ({
+          _id: t._id,
+          title: t.title,
+          category: t.category,
+          badge: t.badge,
+          badgeTone: t.badgeTone,
+          tags: t.tags,
+          description: t.description,
+          imageUrl: t.imageUrl,
+          minQuantityKg: t.minQuantityKg,
+          materialType: t.materialType,
+          purityGrade: t.purityGrade,
+          packagingType: t.packagingType,
+        })),
+      },
     });
   } catch (error) {
     next(error);
