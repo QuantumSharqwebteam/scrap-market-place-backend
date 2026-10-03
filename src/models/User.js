@@ -94,6 +94,12 @@ const userSchema = new mongoose.Schema(
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Lot' }],
       default: [],
     },
+    // Keys of the notifications this user has marked as read (capped by the notification controller)
+    readNotificationKeys: {
+      type: [String],
+      default: [],
+      select: false,
+    },
     // Set when the organization owner revokes this member's access
     accessRevoked: {
       type: Boolean,
