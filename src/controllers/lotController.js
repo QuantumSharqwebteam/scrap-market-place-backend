@@ -29,8 +29,8 @@ export const seedLotsIfEmpty = async (operatorId) => {
         companyName: 'Apex Recovery Co.',
         vendorName: 'Apex Recovery Co.',
         licenseNumber: 'LIC-IND-9921-DET',
-        hqLocation: 'Detroit, MI',
-        location: 'Detroit, MI',
+        hqLocation: 'Bhiwandi Facility Yard #3, Maharashtra',
+        location: 'Bhiwandi Facility Yard #3, Maharashtra',
         materialType: 'Lead-Acid Batteries',
         primaryMaterial: 'Lead-Acid Batteries',
         monthlyCapacity: 1200,
@@ -72,8 +72,8 @@ export const seedLotsIfEmpty = async (operatorId) => {
         unit: 'MT',
         leadPurity: 99.97,
         grade: 'Grade A - Refined Secondary',
-        location: vendor.location || 'Detroit, MI',
-        region: 'north_america',
+        location: 'Bhiwandi Facility Yard #3, Maharashtra',
+        region: 'Maharashtra',
         packagingDetails: [
           'Shrink-wrapped Euro pallets (approx. 1.0 MT per pallet)',
           'Acid-drained, triple-rinsed and neutralised according to EPA 40 CFR guidelines',
@@ -82,7 +82,7 @@ export const seedLotsIfEmpty = async (operatorId) => {
         ],
         shippingTerms: {
           termType: 'Ex-Works (EXW)',
-          description: 'Buyer arranges pickup from vendor industrial yard in Detroit, MI.',
+          description: 'Buyer arranges pickup from vendor industrial yard in Bhiwandi, Maharashtra.',
           availablePickupDate: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
         },
         complianceCertifications: ['ISO 14001', 'R2v3 Certified', 'EPA Compliant', 'OSHA 1910'],
@@ -110,14 +110,14 @@ export const seedLotsIfEmpty = async (operatorId) => {
         unit: 'MT',
         leadPurity: 99.985,
         grade: 'Pure Soft Lead 99.985%',
-        location: vendor.location || 'Detroit, MI',
-        region: 'north_america',
+        location: 'Sanand GIDC Scrap Terminal, Gujarat',
+        region: 'Gujarat',
         packagingDetails: [
           'Strapped bundles of 40 ingots (1 MT per bundle)',
           'Wooden spacers with weatherproof vinyl covering',
         ],
         shippingTerms: {
-          termType: 'FOB Detroit',
+          termType: 'FOB Sanand',
           description: 'Seller handles dock loading; freight arranged by buyer.',
           availablePickupDate: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000),
         },
@@ -144,8 +144,8 @@ export const seedLotsIfEmpty = async (operatorId) => {
         unit: 'MT',
         leadPurity: 97.8,
         grade: 'Standard Secondary Scrap',
-        location: 'Gary, IN',
-        region: 'north_america',
+        location: 'Manesar Depot #12, Gurugram, Haryana',
+        region: 'Delhi NCR',
         packagingDetails: ['Bulk lined Gaylord boxes on heavy pallets'],
         shippingTerms: {
           termType: 'Ex-Works (EXW)',
@@ -222,7 +222,10 @@ export const getLots = async (req, res, next) => {
     }
 
     if (region && region !== 'all') {
-      query.region = String(region);
+      // Case-insensitive match on the lot's region, or on its location text
+      const regionRegex = new RegExp(`^${escapeRegex(String(region).trim())}$`, 'i');
+      const locationRegex = new RegExp(escapeRegex(String(region).trim()), 'i');
+      query.$and = [...(query.$and || []), { $or: [{ region: regionRegex }, { location: locationRegex }] }];
     }
 
     // Purity grade buckets are stored in the database (minimum purity %; 0 = any)

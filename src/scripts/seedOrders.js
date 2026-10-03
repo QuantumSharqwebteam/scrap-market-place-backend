@@ -42,7 +42,13 @@ const COMMODITIES = [
 const QUANTITIES_MT = [45, 22, 15, 12.8, 30, 18, 25, 40, 8.5, 35];
 
 // Sample logistics locations shown on in-transit orders
-const TRANSIT_LOCATIONS = ['Toledo, OH', 'Chicago, IL', 'Indianapolis, IN', 'Columbus, OH', 'Pittsburgh, PA'];
+const TRANSIT_LOCATIONS = [
+  'JNPT Port Terminal, Navi Mumbai',
+  'Mundra Port Yard, Gujarat',
+  'Manesar Logistics Yard, Haryana',
+  'Ambattur Industrial Area, Chennai',
+  'Taloja MIDC Yard #2, Navi Mumbai',
+];
 
 // Expected delivery dates, staggered across the period
 const EXPECTED_DATES = [
@@ -75,7 +81,10 @@ const CARRIERS = [
   { carrierName: 'Northline Freight', driverName: 'Elena R.', vehicleId: 'NF-3318' },
   { carrierName: 'Prairie Haul Co.', driverName: 'Tom K.', vehicleId: 'PH-7751' },
 ];
-const DESTINATION_ADDRESSES = ['1902 Industrial Way, Allentown, PA', '640 Foundry Rd, Toledo, OH'];
+const DESTINATION_ADDRESSES = [
+  'Buyer Recycling Plant, Bhiwadi Industrial Area, Rajasthan',
+  'Buyer Smelter Unit, Sanand GIDC, Gujarat',
+];
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -86,9 +95,12 @@ const CONTAMINANT_LIMITS = [
   { target: '0.002%', tolerance: 'Strict' },
   { target: '0.005%', tolerance: 'Standard' },
 ];
-const INSPECTION_NOTE = '3rd Party Inspection (SGS International) at Transfer Point Alpha.';
+const INSPECTION_NOTES = [
+  'SGS Inspection Centre, Ahmedabad',
+  'TUV Rheinland Hub, Pune',
+];
 const BUYER_DETAILS = {
-  hq: 'Chicago, IL, USA',
+  hq: 'Bhiwadi, Rajasthan, India',
   rating: 5,
   bio: 'Tier-1 lead consumer specializing in automotive battery production. Known for timely payments and strict adherence to technical specifications.',
 };
@@ -202,14 +214,14 @@ export const buildOrderSpecs = ({ operatorId, vendorIds, buyerName = '', now = n
       {
         title: 'Proposed Pickup',
         date: new Date(createdAt.getTime() + 3 * DAY),
-        location: `${TRANSIT_LOCATIONS[i % TRANSIT_LOCATIONS.length]} pickup terminal`,
+        location: TRANSIT_LOCATIONS[i % TRANSIT_LOCATIONS.length],
         carrier: carrier.carrierName,
         status: pickupState,
       },
       {
         title: 'In-Transit Quality Check',
         date: new Date(createdAt.getTime() + 4 * DAY),
-        location: INSPECTION_NOTE,
+        location: INSPECTION_NOTES[i % INSPECTION_NOTES.length],
         carrier: '',
         status: qualityState,
       },

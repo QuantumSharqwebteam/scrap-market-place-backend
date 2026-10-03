@@ -161,11 +161,14 @@ const optionsData = [
   { category: 'rbac_module', value: 'dashboard', label: 'Dashboard', sortOrder: 4 },
 
   // 8. Marketplace - Regions (vendors pick one when publishing a listing)
-  { category: 'region', value: 'north_america', label: 'North America', sortOrder: 1 },
-  { category: 'region', value: 'latin_america', label: 'Latin America', sortOrder: 2 },
-  { category: 'region', value: 'europe', label: 'Europe', sortOrder: 3 },
-  { category: 'region', value: 'middle_east_africa', label: 'Middle East & Africa', sortOrder: 4 },
-  { category: 'region', value: 'asia_pacific', label: 'Asia Pacific', sortOrder: 5 },
+  { category: 'region', value: 'Maharashtra', label: 'Maharashtra (Mumbai/Pune)', sortOrder: 1 },
+  { category: 'region', value: 'Gujarat', label: 'Gujarat (Sanand/Surat)', sortOrder: 2 },
+  { category: 'region', value: 'Delhi NCR', label: 'Delhi NCR (Gurugram/Manesar)', sortOrder: 3 },
+  { category: 'region', value: 'Tamil Nadu', label: 'Tamil Nadu (Chennai)', sortOrder: 4 },
+  { category: 'region', value: 'Karnataka', label: 'Karnataka (Bengaluru)', sortOrder: 5 },
+  { category: 'region', value: 'Rajasthan', label: 'Rajasthan (Jaipur/Bhiwadi)', sortOrder: 6 },
+  { category: 'region', value: 'West Bengal', label: 'West Bengal (Kolkata/Howrah)', sortOrder: 7 },
+  { category: 'region', value: 'Uttar Pradesh', label: 'Uttar Pradesh (Kanpur)', sortOrder: 8 },
 
   // 9. Marketplace - Lead purity grade filters (defaultPurity = minimum purity %, 0 = any)
   { category: 'purity_grade', value: 'pb_99_9', label: '99.9%', defaultPurity: 99.9, sortOrder: 1 },
@@ -204,7 +207,12 @@ async function seedListingOptions() {
     const removedCurrencies = await ListingOption.deleteMany({ category: 'billing_currency', value: { $ne: 'INR' } });
     if (removedCurrencies.deletedCount) console.log(`Removed ${removedCurrencies.deletedCount} non-INR billing currency option(s).`);
 
-    const rbacModuleValues = optionsData.filter((o) => o.category === 'rbac_module').map((o) => o.value);
+    // Marketplace regions are Indian states/hubs only: drop any outdated region option
+    const regionValues = optionsData.filter((o) => o.category === 'region').map((o) => o.value);
+    const removedRegions = await ListingOption.deleteMany({ category: 'region', value: { $nin: regionValues } });
+    if (removedRegions.deletedCount) console.log(`Removed ${removedRegions.deletedCount} outdated region option(s).`);
+
+    const rbacModuleValues =optionsData.filter((o) => o.category === 'rbac_module').map((o) => o.value);
     const removed = await ListingOption.deleteMany({ category: 'rbac_module', value: { $nin: rbacModuleValues } });
     if (removed.deletedCount) console.log(`Removed ${removed.deletedCount} outdated RBAC module option(s).`);
 

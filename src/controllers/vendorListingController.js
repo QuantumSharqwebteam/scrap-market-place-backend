@@ -286,8 +286,8 @@ export const saveDraft = async (req, res, next) => {
       draft.pricePerKg = resolvedPrice;
       draft.askingPricePerKg = resolvedPrice;
       draft.packagingType = packagingType || draft.packagingType || 'Steel Strapped Bundles';
-      draft.location = pickupLocation || draft.location || vendor.location || 'Detroit Facility';
-      draft.pickupLocation = pickupLocation || draft.pickupLocation || vendor.location || 'Detroit Facility';
+      draft.location = pickupLocation || draft.location || vendor.location || 'Bhiwandi Facility Yard #3, Maharashtra';
+      draft.pickupLocation = pickupLocation || draft.pickupLocation || vendor.location || 'Bhiwandi Facility Yard #3, Maharashtra';
       if (draftRegion !== undefined) draft.region = draftRegion;
       draft.certificationAccepted = Boolean(certificationAccepted);
       draft.draftStep = Number(draftStep) || 1;
@@ -333,8 +333,8 @@ export const saveDraft = async (req, res, next) => {
         pricePerKg: resolvedPrice,
         askingPricePerKg: resolvedPrice,
         packagingType: packagingType || 'Steel Strapped Bundles',
-        location: pickupLocation || vendor.location || 'Detroit Facility',
-        pickupLocation: pickupLocation || vendor.location || 'Detroit Facility',
+        location: pickupLocation || vendor.location || 'Bhiwandi Facility Yard #3, Maharashtra',
+        pickupLocation: pickupLocation || vendor.location || 'Bhiwandi Facility Yard #3, Maharashtra',
         region: draftRegion || '',
         certificationAccepted: Boolean(certificationAccepted),
         draftStep: Number(draftStep) || 1,
