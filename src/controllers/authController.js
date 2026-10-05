@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import { OAuth2Client } from 'google-auth-library';
 import { generateSecret, generateURI, verifySync } from 'otplib';
 import QRCode from 'qrcode';
 import User from '../models/User.js';
@@ -19,6 +20,41 @@ const generateToken = (id, role) => {
       expiresIn: process.env.JWT_EXPIRES_IN || '7d',
     }
   );
+};
+
+/**
+ * Final step of a successful credential check: either start the 2FA challenge or issue the session token
+ */
+const sendLoginResponse = (res, user) => {
+  if (user.twoFactorEnabled) {
+    const pendingToken = jwt.sign(
+      { id: user._id, role: user.role, type: '2fa_pending' },
+      process.env.JWT_SECRET,
+      { expiresIn: '5m' }
+    );
+
+    return res.status(200).json({
+      success: true,
+      requires2FA: true,
+      pendingToken,
+      message: 'Two-factor authentication code required',
+      user: {
+        id: user._id,
+        fullName: user.fullName,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  }
+
+  const token = generateToken(user._id, user.role);
+
+  return res.status(200).json({
+    success: true,
+    message: 'Login successful',
+    token,
+    user: user.toSafeObject(),
+  });
 };
 
 /**
@@ -180,36 +216,72 @@ export const login = async (req, res, next) => {
       }
     }
 
-    // Check if user has TOTP 2FA enabled
-    if (user.twoFactorEnabled) {
-      const pendingToken = jwt.sign(
-        { id: user._id, role: user.role, type: '2fa_pending' },
-        process.env.JWT_SECRET,
-        { expiresIn: '5m' }
-      );
+    return sendLoginResponse(res, user);
+  } catch (error) {
+    next(error);
+  }
+};
 
-      return res.status(200).json({
-        success: true,
-        requires2FA: true,
-        pendingToken,
-        message: 'Two-factor authentication code required',
-        user: {
-          id: user._id,
-          fullName: user.fullName,
-          email: user.email,
-          role: user.role,
-        },
+/**
+ * @desc    Sign in an existing account with a Google ID token
+ * @route   POST /api/auth/google
+ * @access  Public
+ * Sign-in only: never creates accounts and never takes the role from the client.
+ */
+let googleClient = null;
+
+export const googleLogin = async (req, res, next) => {
+  try {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      return res.status(503).json({ message: 'Google sign-in is not configured.' });
+    }
+
+    const { credential, portal } = req.body;
+    if (typeof credential !== 'string' || !credential) {
+      return res.status(400).json({ message: 'Google credential token is required' });
+    }
+
+    googleClient = googleClient || new OAuth2Client(clientId);
+
+    let payload;
+    try {
+      const ticket = await googleClient.verifyIdToken({ idToken: credential, audience: clientId });
+      payload = ticket.getPayload();
+    } catch {
+      return res.status(401).json({ message: 'Invalid or expired Google token' });
+    }
+
+    if (!payload?.email || payload.email_verified !== true) {
+      return res.status(401).json({ message: 'Your Google account email is not verified.' });
+    }
+
+    const user = await User.findOne({ email: payload.email.toLowerCase().trim() });
+    if (!user) {
+      return res.status(404).json({
+        message: 'No account found for this Google email. Please register first.',
       });
     }
 
-    const token = generateToken(user._id, user.role);
+    if (user.accessRevoked) {
+      return res.status(403).json({
+        message: 'Access to this account has been revoked. Please contact your organization administrator.',
+      });
+    }
 
-    return res.status(200).json({
-      success: true,
-      message: 'Login successful',
-      token,
-      user: user.toSafeObject(),
-    });
+    const requestedPortal = String(portal || '').toLowerCase();
+    const expectedRole = requestedPortal.includes('operator')
+      ? 'operator'
+      : requestedPortal.includes('vendor')
+      ? 'vendor'
+      : '';
+    if (expectedRole && user.role !== expectedRole) {
+      return res.status(403).json({
+        message: `This account is not registered as ${expectedRole}. Please select the correct portal.`,
+      });
+    }
+
+    return sendLoginResponse(res, user);
   } catch (error) {
     next(error);
   }

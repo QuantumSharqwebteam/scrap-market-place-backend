@@ -2,6 +2,7 @@ import express from 'express';
 import {
   register,
   login,
+  googleLogin,
   getMe,
   changePassword,
   setup2FA,
@@ -16,6 +17,7 @@ const router = express.Router();
 // Public auth routes
 router.post('/register', register);
 router.post('/login', login);
+router.post('/google', googleLogin);
 router.post('/2fa/login-verify', loginVerify2FA);
 
 // Protected user routes
