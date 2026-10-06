@@ -13,6 +13,7 @@ const listingOptionSchema = new mongoose.Schema(
         'billing_currency',
         'rbac_role',
         'rbac_module',
+        'rbac_vendor_module',
         'region',
         'purity_grade',
         'certification',

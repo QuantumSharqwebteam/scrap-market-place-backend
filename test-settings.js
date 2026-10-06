@@ -721,7 +721,7 @@ async function runSettingsTests() {
       fullName: 'Johnathan Miller',
       temporaryPassword: 'EMP-49201',
       email: 'J.Miller@Logistics.com',
-      phoneNumber: '+1 (555) 000-0000',
+      phoneNumber: '5550000000',
       role: 'quality_lead',
       moduleAccess: { dashboard: true },
     };
@@ -810,7 +810,7 @@ async function runSettingsTests() {
           fullName: 'Default Role Member',
           temporaryPassword: 'EMP-49201',
           email: 'default.member@example.com',
-          phoneNumber: '+1 (555) 000-0001',
+          phoneNumber: '5550000001',
           role: 'vendor',
           moduleAccess: { listing: true, dashboard: false },
         },
@@ -870,7 +870,7 @@ async function runSettingsTests() {
     await getSettings({ user: memoryUsers[0] }, listRes, (err) => err && console.error(err));
     const listed = listRes.body.accounts.find((a) => a.email === 'j.miller@logistics.com');
     assert(
-      listed && listed.employeeId === member.employeeId && listed.phoneNumber === '+1 (555) 000-0000' &&
+      listed && listed.employeeId === member.employeeId && listed.phoneNumber === '5550000000' &&
         listed.modulePermissions.length === 1 && listed.modulePermissions[0].level === 'full',
       'Member Profile: Accounts include employee ID, phone and module permissions'
     );

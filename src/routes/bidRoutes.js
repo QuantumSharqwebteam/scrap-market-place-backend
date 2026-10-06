@@ -6,12 +6,13 @@ import {
   acceptBid,
   declineBid,
 } from '../controllers/bidController.js';
-import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { protect, requirePermission, requireModule } from '../middleware/authMiddleware.js';
+import { MODULES } from '../config/modules.js';
 import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
-router.use(protect);
+router.use(protect, requireModule(MODULES.MESSAGES));
 
 router.get('/active-deals', requirePermission(PERMISSIONS.MESSAGES_READ), getActiveDeals);
 

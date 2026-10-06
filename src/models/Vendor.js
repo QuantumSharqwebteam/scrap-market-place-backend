@@ -1,5 +1,10 @@
 import mongoose from 'mongoose';
 
+// Vendors auto-created when an operator adds a vendor member have these details filled in later
+function requiresFullProfile() {
+  return !this.profileIncomplete;
+}
+
 const vendorSchema = new mongoose.Schema(
   {
     // Section 1: General Information
@@ -14,12 +19,12 @@ const vendorSchema = new mongoose.Schema(
     },
     licenseNumber: {
       type: String,
-      required: [true, 'Industrial license number is required'],
+      required: [requiresFullProfile, 'Industrial license number is required'],
       trim: true,
     },
     hqLocation: {
       type: String,
-      required: [true, 'Headquarters location is required'],
+      required: [requiresFullProfile, 'Headquarters location is required'],
       trim: true,
     },
     location: {
@@ -30,7 +35,7 @@ const vendorSchema = new mongoose.Schema(
     // Section 2: Operational Capability
     materialType: {
       type: String,
-      required: [true, 'Material type is required'],
+      required: [requiresFullProfile, 'Material type is required'],
       trim: true,
     },
     primaryMaterial: {
@@ -39,7 +44,7 @@ const vendorSchema = new mongoose.Schema(
     },
     monthlyCapacity: {
       type: Number,
-      required: [true, 'Monthly extraction capacity is required'],
+      required: [requiresFullProfile, 'Monthly extraction capacity is required'],
       min: [0, 'Monthly capacity must be a positive number'],
     },
     volumeTons: {
@@ -237,6 +242,12 @@ const vendorSchema = new mongoose.Schema(
         type: Boolean,
         default: false,
       },
+    },
+
+    // True for vendors auto-created from "Add New Member" until the vendor completes their profile
+    profileIncomplete: {
+      type: Boolean,
+      default: false,
     },
 
     // Status & Operator Multi-Tenant Scoping

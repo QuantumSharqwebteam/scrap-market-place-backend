@@ -12,13 +12,14 @@ import {
   updateLocation,
   markDelivered,
 } from '../controllers/orderController.js';
-import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { protect, requirePermission, requireModule } from '../middleware/authMiddleware.js';
+import { MODULES } from '../config/modules.js';
 import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
 // All order routes require authentication
-router.use(protect);
+router.use(protect, requireModule(MODULES.ORDER_TRACKING));
 
 router.route('/')
   .get(requirePermission(PERMISSIONS.ORDERS_READ), getOrders)

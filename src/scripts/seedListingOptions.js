@@ -159,6 +159,18 @@ const optionsData = [
   { category: 'rbac_module', value: 'settings', label: 'Settings', sortOrder: 2 },
   { category: 'rbac_module', value: 'order_tracking', label: 'Order Tracking', sortOrder: 3 },
   { category: 'rbac_module', value: 'dashboard', label: 'Dashboard', sortOrder: 4 },
+  { category: 'rbac_module', value: 'vendors', label: 'Vendors', sortOrder: 5 },
+  { category: 'rbac_module', value: 'marketplace', label: 'Marketplace', sortOrder: 6 },
+  { category: 'rbac_module', value: 'messages', label: 'Messages', sortOrder: 7 },
+  { category: 'rbac_module', value: 'purchase_history', label: 'Purchase History', sortOrder: 8 },
+
+  // 7b. Vendor portal modules an operator can grant to a vendor company's team members
+  { category: 'rbac_vendor_module', value: 'dashboard', label: 'Dashboard / Home', sortOrder: 1 },
+  { category: 'rbac_vendor_module', value: 'marketplace', label: 'Marketplace', sortOrder: 2 },
+  { category: 'rbac_vendor_module', value: 'order_approval', label: 'Order Approval', sortOrder: 3 },
+  { category: 'rbac_vendor_module', value: 'sales_history', label: 'Sales History', sortOrder: 4 },
+  { category: 'rbac_vendor_module', value: 'messages', label: 'Messages', sortOrder: 5 },
+  { category: 'rbac_vendor_module', value: 'settings', label: 'Settings', sortOrder: 6 },
 
   // 8. Marketplace - Regions (vendors pick one when publishing a listing)
   { category: 'region', value: 'Maharashtra', label: 'Maharashtra (Mumbai/Pune)', sortOrder: 1 },

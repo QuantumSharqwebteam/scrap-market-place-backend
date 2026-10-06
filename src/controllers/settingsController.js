@@ -4,6 +4,8 @@ import mongoose from 'mongoose';
 import OperatorSettings from '../models/OperatorSettings.js';
 import User from '../models/User.js';
 import ListingOption from '../models/ListingOption.js';
+import Vendor from '../models/Vendor.js';
+import { VENDOR_DESIGNATION_ROLE } from '../config/modules.js';
 import { getIO } from '../socket.js';
 import {
   encrypt,
@@ -138,25 +140,38 @@ const migrateLegacyModules = async (operatorId, settings) => {
 const resolveRbac = async (settings) => {
   const savedRoles = settings?.rbac?.roles || [];
   const savedModules = settings?.rbac?.modules || [];
-  if (savedRoles.length && savedModules.length) {
-    return { roles: savedRoles, modules: savedModules };
-  }
 
   const defaults = await ListingOption.find({
     category: { $in: ['rbac_role', 'rbac_module'] },
     isActive: true,
   }).sort({ sortOrder: 1, label: 1 });
+  const defaultModules = defaults
+    .filter((o) => o.category === 'rbac_module' && !LEGACY_MODULE_KEYS[o.value])
+    .map((o) => ({ key: o.value, label: o.label, grants: [] }));
+
+  // Modules added to the platform after an operator saved their table are appended (no grants yet)
+  const savedKeys = new Set(savedModules.map((m) => m.key));
+  const modules = savedModules.length
+    ? [...savedModules, ...defaultModules.filter((m) => !savedKeys.has(m.key))]
+    : defaultModules;
 
   return {
     roles: savedRoles.length
       ? savedRoles
       : defaults.filter((o) => o.category === 'rbac_role').map((o) => ({ key: o.value, label: o.label })),
-    modules: savedModules.length
-      ? savedModules
-      : defaults
-          .filter((o) => o.category === 'rbac_module' && !LEGACY_MODULE_KEYS[o.value])
-          .map((o) => ({ key: o.value, label: o.label, grants: [] })),
+    modules,
   };
+};
+
+/**
+ * Vendor portal modules (rbac_vendor_module options) that can be granted to a vendor company's members
+ */
+const loadVendorModules = async () => {
+  const options = await ListingOption.find({ category: 'rbac_vendor_module', isActive: true }).sort({
+    sortOrder: 1,
+    label: 1,
+  });
+  return options.map((o) => ({ key: o.value, label: o.label }));
 };
 
 const MEMBER_PROFILE_FIELDS =
@@ -212,6 +227,7 @@ const loadOrgAccounts = async (operatorId) => {
 const formatSettings = async (operatorId, settings) => {
   const s = settings || {};
   const rbac = await resolveRbac(settings);
+  const vendorModules = await loadVendorModules();
   return {
     _id: s._id || null,
     procurementProfile: {
@@ -258,6 +274,9 @@ const formatSettings = async (operatorId, settings) => {
         label: m.label,
         grants: [...(m.grants || [])],
       })),
+      // Designation role whose members are vendor-company logins, and the modules they can be granted
+      vendorRoleKey: VENDOR_DESIGNATION_ROLE,
+      vendorModules,
     },
   };
 };
@@ -779,8 +798,8 @@ const generateEmployeeId = async () => {
   }
   throw new Error('Could not generate a unique employee ID');
 };
-// Digits with optional leading +, spaces, dashes, dots and parentheses; 7-15 digits in total
-const PHONE_REGEX = /^\+?[\d\s().-]+$/;
+// Member phone numbers are exactly 10 digits, nothing else
+const PHONE_REGEX = /^\d{10}$/;
 
 /**
  * Normalise module access input: accepts an array of module keys
@@ -809,7 +828,7 @@ export const addMember = async (req, res, next) => {
       return res.status(403).json({ message: 'Only the organization owner can add members' });
     }
 
-    const { fullName, temporaryPassword, email, phoneNumber, role, moduleAccess } = req.body || {};
+    const { fullName, temporaryPassword, email, phoneNumber, role, moduleAccess, vendorId } = req.body || {};
     const errors = {};
 
     const name = typeof fullName === 'string' ? fullName.trim() : '';
@@ -832,11 +851,10 @@ export const addMember = async (req, res, next) => {
     }
 
     const phone = typeof phoneNumber === 'string' ? phoneNumber.trim() : '';
-    const phoneDigits = phone.replace(/\D/g, '');
     if (!phone) {
       errors.phoneNumber = 'Phone number is required';
-    } else if (!PHONE_REGEX.test(phone) || phoneDigits.length < 7 || phoneDigits.length > 15) {
-      errors.phoneNumber = 'Please provide a valid phone number';
+    } else if (!PHONE_REGEX.test(phone)) {
+      errors.phoneNumber = 'Phone number must be exactly 10 digits';
     }
 
     // Roles and modules are validated against this operator's RBAC configuration
@@ -851,8 +869,21 @@ export const addMember = async (req, res, next) => {
       errors.role = 'Please select a valid designation role';
     }
 
+    // Vendor members are granted vendor portal modules; linking a vendor company is optional
+    const isVendorMember = roleDef?.key === VENDOR_DESIGNATION_ROLE;
+    let vendorDoc = null;
+    if (isVendorMember && vendorId) {
+      if (!mongoose.Types.ObjectId.isValid(vendorId)) {
+        errors.vendorId = 'Invalid vendor company';
+      } else {
+        vendorDoc = await Vendor.findOne({ _id: vendorId, addedBy: operatorId }).select('_id');
+        if (!vendorDoc) errors.vendorId = 'Vendor company not found in your organization';
+      }
+    }
+
     const requestedModules = normaliseModuleAccess(moduleAccess ?? []);
-    const moduleKeys = new Set(modules.map((m) => m.key));
+    const grantableModules = isVendorMember ? await loadVendorModules() : modules;
+    const moduleKeys = new Set(grantableModules.map((m) => m.key));
     if (requestedModules === null) {
       errors.moduleAccess = 'Module access must be a list of modules';
     } else if (requestedModules.some((key) => !moduleKeys.has(key))) {
@@ -872,7 +903,21 @@ export const addMember = async (req, res, next) => {
     }
 
     let member;
+    let createdVendor = null;
     try {
+      // A vendor member with no linked company gets their own isolated Vendor record
+      if (isVendorMember && !vendorDoc) {
+        createdVendor = await Vendor.create({
+          companyName: name,
+          leadManagerName: name,
+          secureEmail: normalisedEmail,
+          status: 'active',
+          profileIncomplete: true,
+          addedBy: operatorId,
+        });
+        vendorDoc = createdVendor;
+      }
+
       const employeeId = await generateEmployeeId();
       // Password is hashed by the User model pre-save hook
       member = await User.create({
@@ -881,13 +926,15 @@ export const addMember = async (req, res, next) => {
         jobTitle: roleDef.label,
         email: normalisedEmail,
         password: temporaryPassword,
-        role: 'operator',
+        role: isVendorMember ? 'vendor' : 'operator',
+        vendor: vendorDoc?._id ?? null,
         organizationOwner: operatorId,
         phoneNumber: phone,
         designationRole: roleDef.key,
         modulePermissions: [...new Set(requestedModules)].map((module) => ({ module, level: 'full' })),
       });
     } catch (err) {
+      if (createdVendor) await Vendor.deleteOne({ _id: createdVendor._id });
       if (err?.code === 11000) {
         return res.status(409).json({
           message: 'Email is already registered',
@@ -895,6 +942,11 @@ export const addMember = async (req, res, next) => {
         });
       }
       throw err;
+    }
+
+    if (createdVendor) {
+      createdVendor.user = member._id;
+      await createdVendor.save();
     }
 
     return res.status(201).json({
@@ -979,9 +1031,10 @@ export const updateMemberPermissions = async (req, res, next) => {
       return res.status(400).json({ message: 'modulePermissions is required' });
     }
 
+    // Vendor-company members are limited to vendor portal modules, operator staff to operator modules
     const settings = await OperatorSettings.findOne({ operator: req.user._id });
-    const { modules } = await resolveRbac(settings);
-    const moduleKeys = new Set(modules.map((m) => m.key));
+    const grantable = member.role === 'vendor' ? await loadVendorModules() : (await resolveRbac(settings)).modules;
+    const moduleKeys = new Set(grantable.map((m) => m.key));
 
     const permissions = [];
     for (const [module, level] of entries) {

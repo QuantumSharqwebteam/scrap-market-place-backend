@@ -13,13 +13,14 @@ import {
   uploadLotPhotos,
   deleteLotPhoto,
 } from '../controllers/lotController.js';
-import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { protect, requirePermission, requireModule } from '../middleware/authMiddleware.js';
+import { MODULES } from '../config/modules.js';
 import { uploadLotPhotosMiddleware } from '../middleware/uploadMiddleware.js';
 import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
-router.use(protect);
+router.use(protect, requireModule(MODULES.MARKETPLACE));
 
 // Vendor-specific lot endpoints
 router.get('/my-lots', requirePermission(PERMISSIONS.LOTS_CREATE), getMyLots);

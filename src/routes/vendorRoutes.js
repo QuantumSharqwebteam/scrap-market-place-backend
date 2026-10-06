@@ -8,13 +8,14 @@ import {
   updateVendor,
   getUserGroupSuggestions,
 } from '../controllers/vendorController.js';
-import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { protect, requirePermission, requireModule } from '../middleware/authMiddleware.js';
+import { MODULES } from '../config/modules.js';
 import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
 // All vendor routes require authentication and vendor management permissions
-router.use(protect);
+router.use(protect, requireModule(MODULES.VENDORS));
 
 router.get('/user-groups/suggestions', requirePermission(PERMISSIONS.VENDORS_READ), getUserGroupSuggestions);
 

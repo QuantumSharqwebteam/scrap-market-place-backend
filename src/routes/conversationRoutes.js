@@ -9,14 +9,15 @@ import {
   getMessages,
   sendMessage,
 } from '../controllers/messageController.js';
-import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { protect, requirePermission, requireModule } from '../middleware/authMiddleware.js';
+import { MODULES } from '../config/modules.js';
 import { uploadConversationDocumentMiddleware } from '../middleware/uploadMiddleware.js';
 import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
 // All conversation & message routes require authentication
-router.use(protect);
+router.use(protect, requireModule(MODULES.MESSAGES));
 
 router.route('/')
   .get(requirePermission(PERMISSIONS.MESSAGES_READ), getConversations);

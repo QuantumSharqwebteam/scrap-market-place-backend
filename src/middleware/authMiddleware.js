@@ -137,6 +137,34 @@ export const requirePermission = (...permissions) => {
   };
 };
 
+const READ_ONLY_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+
+/**
+ * Middleware to limit team members (operator staff and vendor-company members) to the modules
+ * the organization owner granted them. Account owners are not affected. A member with "view"
+ * access can only make read requests. Must be used after the `protect` middleware.
+ *
+ * @param {...string} moduleKeys - RBAC module keys (see config/modules.js); any one grants access
+ */
+export const requireModule = (...moduleKeys) => (req, res, next) => {
+  const user = req.user;
+  if (!user) {
+    return res.status(401).json({ message: 'Not authorized, user not authenticated' });
+  }
+
+  if (!user.organizationOwner) return next();
+
+  const levels = moduleKeys.map((key) => user.getModuleLevel(key)).filter(Boolean);
+  const level = levels.includes('full') ? 'full' : levels[0];
+  if (!level) {
+    return res.status(403).json({ message: 'Forbidden: you have not been granted access to this module' });
+  }
+  if (level === 'view' && !READ_ONLY_METHODS.includes(req.method)) {
+    return res.status(403).json({ message: 'Forbidden: you have view-only access to this module' });
+  }
+  next();
+};
+
 /**
  * Middleware to restrict access requiring ANY of the listed permissions.
  * Must be used after the `protect` middleware.

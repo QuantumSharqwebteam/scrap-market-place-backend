@@ -8,22 +8,10 @@ import MaterialTemplate from '../models/MaterialTemplate.js';
  * Helper: Resolve vendor record for authenticated user
  */
 async function getVendorForUser(req) {
-  let vendor = null;
-  if (req.user?._id) {
-    vendor = await Vendor.findOne({ user: req.user._id });
-  }
-  if (!vendor && req.user?.vendorId) {
-    vendor = await Vendor.findById(req.user.vendorId);
-  }
-  if (!vendor && req.user?.role === 'vendor') {
-    // Fallback search by email
-    vendor = await Vendor.findOne({ contactEmail: req.user.email });
-  }
-  if (!vendor && process.env.NODE_ENV !== 'production') {
-    // Development fallback
-    vendor = await Vendor.findOne();
-  }
-  return vendor;
+  // The auth middleware already resolved the vendor linked to this user (by link, user or secure email)
+  if (req.vendor) return req.vendor;
+  if (req.user?.vendor) return Vendor.findById(req.user.vendor);
+  return null;
 }
 
 /**

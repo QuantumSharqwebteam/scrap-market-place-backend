@@ -12,13 +12,14 @@ import {
   revokeMemberAccess,
   restoreMemberAccess,
 } from '../controllers/settingsController.js';
-import { protect, requirePermission } from '../middleware/authMiddleware.js';
+import { protect, requirePermission, requireModule } from '../middleware/authMiddleware.js';
+import { MODULES } from '../config/modules.js';
 import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
 // All settings routes are protected and scoped by permission
-router.use(protect);
+router.use(protect, requireModule(MODULES.SETTINGS));
 
 router.get('/', requirePermission(PERMISSIONS.SETTINGS_READ), getSettings);
 router.put('/', requirePermission(PERMISSIONS.SETTINGS_UPDATE), updateSettings);

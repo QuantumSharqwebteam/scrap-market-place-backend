@@ -162,9 +162,25 @@ userSchema.methods.comparePassword = async function (candidatePassword) {
   return await bcrypt.compare(candidatePassword, this.password);
 };
 
+// Module permissions. Members created before per-module levels existed only have `moduleAccess`,
+// which is treated as full control.
+userSchema.methods.getModulePermissions = function () {
+  if (this.modulePermissions?.length) {
+    return this.modulePermissions.map((p) => ({ module: p.module, level: p.level }));
+  }
+  return (this.moduleAccess || []).map((module) => ({ module, level: 'full' }));
+};
+
+// 'full' | 'view' | null (no access) for one module
+userSchema.methods.getModuleLevel = function (moduleKey) {
+  return this.getModulePermissions().find((p) => p.module === moduleKey)?.level || null;
+};
+
 // Return safe user representation without sensitive fields
 userSchema.methods.toSafeObject = function () {
   return {
+    isOwner: !this.organizationOwner,
+    modulePermissions: this.getModulePermissions(),
     id: this._id,
     fullName: this.fullName,
     jobTitle: this.jobTitle,
