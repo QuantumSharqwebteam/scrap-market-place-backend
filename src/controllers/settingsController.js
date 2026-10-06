@@ -74,16 +74,17 @@ const loadSettingsOptions = async () => {
   };
 };
 
-// Retired RBAC modules and the module that replaces each one
+// Retired RBAC modules and the module that replaces each one (null = retired with no replacement, dropped)
 const LEGACY_MODULE_KEYS = {
-  weighbridge_ops: 'listing',
+  weighbridge_ops: null,
+  listing: null,
   audit_trail: 'settings',
   financial_approval: 'order_tracking',
   inventory: 'dashboard',
   inventory_management: 'dashboard',
 };
 
-const remapModuleKey = (key) => LEGACY_MODULE_KEYS[key] || key;
+const remapModuleKey = (key) => (Object.prototype.hasOwnProperty.call(LEGACY_MODULE_KEYS, key) ? LEGACY_MODULE_KEYS[key] : key);
 
 /**
  * One-time migration of saved data that still uses retired module keys:
@@ -96,14 +97,14 @@ const migrateLegacyModules = async (operatorId, settings) => {
   // 1. Operator's saved permission table (rbac.modules)
   const savedModules = settings?.rbac?.modules || [];
   if (savedModules.some((m) => hasLegacy(m.key))) {
-    const newKeys = [...new Set(savedModules.map((m) => remapModuleKey(m.key)))];
+    const newKeys = [...new Set(savedModules.map((m) => remapModuleKey(m.key)).filter(Boolean))];
     const options = await ListingOption.find({ category: 'rbac_module', value: { $in: newKeys } });
     const labelFor = (key) => options.find((o) => o.value === key)?.label;
 
     const seen = new Set();
     settings.rbac.modules = savedModules.reduce((acc, m) => {
       const key = remapModuleKey(m.key);
-      if (seen.has(key)) return acc;
+      if (!key || seen.has(key)) return acc;
       seen.add(key);
       acc.push({
         key,
@@ -125,10 +126,11 @@ const migrateLegacyModules = async (operatorId, settings) => {
     const merged = new Map();
     perms.forEach((p) => {
       const key = remapModuleKey(p.module);
+      if (!key) return;
       if (!merged.has(key) || p.level === 'full') merged.set(key, p.level);
     });
     member.modulePermissions = [...merged].map(([module, level]) => ({ module, level }));
-    member.moduleAccess = [...new Set(access.map(remapModuleKey))];
+    member.moduleAccess = [...new Set(access.map(remapModuleKey).filter(Boolean))];
     await member.save();
   }
 };
@@ -146,7 +148,7 @@ const resolveRbac = async (settings) => {
     isActive: true,
   }).sort({ sortOrder: 1, label: 1 });
   const defaultModules = defaults
-    .filter((o) => o.category === 'rbac_module' && !LEGACY_MODULE_KEYS[o.value])
+    .filter((o) => o.category === 'rbac_module' && !Object.prototype.hasOwnProperty.call(LEGACY_MODULE_KEYS, o.value))
     .map((o) => ({ key: o.value, label: o.label, grants: [] }));
 
   // Modules added to the platform after an operator saved their table are appended (no grants yet)

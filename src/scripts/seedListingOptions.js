@@ -155,7 +155,6 @@ const optionsData = [
   { category: 'rbac_role', value: 'admin', label: 'Admin', sortOrder: 4 },
 
   // 7. Operator Settings - Default RBAC permission modules
-  { category: 'rbac_module', value: 'listing', label: 'Listing', sortOrder: 1 },
   { category: 'rbac_module', value: 'settings', label: 'Settings', sortOrder: 2 },
   { category: 'rbac_module', value: 'order_tracking', label: 'Order Tracking', sortOrder: 3 },
   { category: 'rbac_module', value: 'dashboard', label: 'Dashboard', sortOrder: 4 },
