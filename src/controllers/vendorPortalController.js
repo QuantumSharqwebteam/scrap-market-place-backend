@@ -192,6 +192,10 @@ export const getVendorOverview = async (req, res, next) => {
         title,
         subtitle: detail.filter(Boolean).join(' • ') || o.status,
         status: o.status,
+        material: o.commodity || '',
+        quantity: o.quantity,
+        unit: o.unit || 'MT',
+        expectedDate: o.expectedDate || null,
         date: o.createdAt,
       };
     });
