@@ -4,6 +4,8 @@ import {
   login,
   googleLogin,
   getMe,
+  updateProfile,
+  uploadAvatar,
   changePassword,
   setup2FA,
   verify2FA,
@@ -14,6 +16,7 @@ import {
   resetPassword,
 } from '../controllers/authController.js';
 import { protect, authorize } from '../middleware/authMiddleware.js';
+import { uploadAvatarMiddleware } from '../middleware/uploadMiddleware.js';
 
 const router = express.Router();
 
@@ -28,6 +31,8 @@ router.post('/reset-password', resetPassword);
 
 // Protected user routes
 router.get('/me', protect, getMe);
+router.put('/profile', protect, updateProfile);
+router.post('/profile/avatar', protect, uploadAvatarMiddleware, uploadAvatar);
 router.post('/change-password', protect, changePassword);
 
 // Two-Factor Authentication Management routes (Protected)

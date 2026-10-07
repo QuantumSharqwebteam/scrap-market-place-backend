@@ -6,6 +6,8 @@ import crypto from 'crypto';
 import User from '../models/User.js';
 import { encrypt, decrypt } from '../utils/cryptoUtils.js';
 import { sendOtpEmail, OTP_VALID_MINUTES } from '../utils/sendEmail.js';
+import { uploadBufferToS3, deleteObjectFromS3 } from '../services/s3Service.js';
+import { detectImageType } from '../utils/imageType.js';
 
 /**
  * Generate signed JWT token
@@ -698,6 +700,120 @@ export const disable2FA = async (req, res, next) => {
       success: true,
       message: 'Two-factor authentication disabled successfully',
       twoFactorEnabled: false,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const AVATAR_FOLDER = 'avatars';
+const AVATAR_STORAGE_ENV = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_REGION', 'AWS_BUCKET_NAME'];
+
+const isValidTimeZone = (value) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * @desc    Update the logged-in user's own basic profile (name, designation, phone, time zone)
+ * @route   PUT /api/auth/profile
+ * @access  Private
+ */
+export const updateProfile = async (req, res, next) => {
+  try {
+    const { fullName, jobTitle, phoneNumber, timezone } = req.body || {};
+    const errors = {};
+    const user = req.user;
+
+    if (fullName !== undefined) {
+      const v = String(fullName).trim();
+      if (v.length < 2 || v.length > 100) errors.fullName = 'Full name must be 2 to 100 characters';
+      else user.fullName = v;
+    }
+    if (jobTitle !== undefined) {
+      const v = String(jobTitle).trim();
+      if (!v || v.length > 100) errors.jobTitle = 'Designation is required (100 characters max)';
+      else user.jobTitle = v;
+    }
+    if (phoneNumber !== undefined) {
+      const v = String(phoneNumber).trim();
+      if (v && !/^[+()\d\s-]{6,20}$/.test(v)) errors.phoneNumber = 'Enter a valid phone number';
+      else user.phoneNumber = v;
+    }
+    if (timezone !== undefined) {
+      const v = String(timezone).trim();
+      if (v && !isValidTimeZone(v)) errors.timezone = 'Unknown time zone';
+      else user.timezone = v;
+    }
+
+    if (Object.keys(errors).length) {
+      return res.status(400).json({ success: false, message: Object.values(errors)[0], errors });
+    }
+
+    await user.save();
+    return res.status(200).json({
+      success: true,
+      message: 'Profile updated successfully',
+      user: user.toSafeObject(),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Upload / replace the logged-in user's profile picture (multipart field "avatar")
+ * @route   POST /api/auth/profile/avatar
+ * @access  Private
+ */
+export const uploadAvatar = async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'Choose an image to upload' });
+    }
+    const detected = detectImageType(req.file.buffer);
+    if (!detected) {
+      return res.status(400).json({ success: false, message: 'Unsupported or corrupted image. Use JPG, PNG or WEBP.' });
+    }
+    if (!AVATAR_STORAGE_ENV.every((key) => process.env[key]?.trim())) {
+      return res.status(503).json({ success: false, message: 'Image storage is not configured on the server.' });
+    }
+
+    let uploaded;
+    try {
+      uploaded = await uploadBufferToS3({
+        buffer: req.file.buffer,
+        fileName: `avatar.${detected.ext}`,
+        fileType: detected.mime,
+        folder: AVATAR_FOLDER,
+      });
+    } catch (uploadError) {
+      console.error('[avatar] upload failed:', uploadError.message);
+      return res.status(502).json({ success: false, message: 'Could not upload the picture. Please try again.' });
+    }
+
+    const previousUrl = req.user.avatarUrl;
+    req.user.avatarUrl = uploaded.fileUrl;
+    await req.user.save();
+
+    // Best-effort cleanup of the replaced picture (only objects this endpoint created)
+    if (previousUrl) {
+      try {
+        const oldKey = decodeURIComponent(new URL(previousUrl).pathname.slice(1));
+        if (oldKey.startsWith(`${AVATAR_FOLDER}/`)) await deleteObjectFromS3({ key: oldKey });
+      } catch {
+        /* ignore: the new picture is already saved */
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Profile picture updated',
+      user: req.user.toSafeObject(),
     });
   } catch (error) {
     next(error);

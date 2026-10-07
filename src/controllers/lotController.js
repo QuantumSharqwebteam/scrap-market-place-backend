@@ -7,6 +7,7 @@ import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import ListingOption from '../models/ListingOption.js';
 import { uploadBufferToS3, deleteObjectFromS3 } from '../services/s3Service.js';
+import { detectImageType } from '../utils/imageType.js';
 import { LOT_PHOTO_TYPES, MAX_LOT_PHOTO_SIZE } from '../middleware/uploadMiddleware.js';
 import User from '../models/User.js';
 import { formatINR, formatRate } from '../utils/currency.js';
@@ -985,27 +986,6 @@ const PHOTO_STORAGE_ENV = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_RE
 // Uploads fail loudly when storage is not configured (no silent fake URLs)
 const isPhotoStorageConfigured = () =>
   process.env.NODE_ENV === 'test' || PHOTO_STORAGE_ENV.every((key) => process.env[key]?.trim());
-
-/**
- * Identify an image by its file signature (the client-declared MIME type is not trusted).
- * Returns { mime, ext } or null.
- */
-const detectImageType = (buffer) => {
-  if (!Buffer.isBuffer(buffer)) return null;
-  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return { mime: 'image/jpeg', ext: 'jpg' };
-  }
-  if (
-    buffer.length >= 8 &&
-    buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-  ) {
-    return { mime: 'image/png', ext: 'png' };
-  }
-  if (buffer.length >= 12 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
-    return { mime: 'image/webp', ext: 'webp' };
-  }
-  return null;
-};
 
 // The identifier of a photo is the last path segment of its URL (unique: timestamp + random suffix)
 const photoIdFromUrl = (url = '') => {

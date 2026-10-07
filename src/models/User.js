@@ -89,6 +89,12 @@ const userSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    // IANA time zone chosen in Basic Profile (e.g. "Asia/Kolkata"); empty = not set
+    timezone: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     // Marketplace lots saved by this user (bookmark toggle on listing cards)
     bookmarkedLots: {
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Lot' }],
@@ -190,6 +196,9 @@ userSchema.methods.toSafeObject = function () {
     fullName: this.fullName,
     jobTitle: this.jobTitle,
     email: this.email,
+    phoneNumber: this.phoneNumber || '',
+    avatarUrl: this.avatarUrl || '',
+    timezone: this.timezone || '',
     role: this.role,
     vendor: this.vendor,
     twoFactorEnabled: Boolean(this.twoFactorEnabled),

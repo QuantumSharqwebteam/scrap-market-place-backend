@@ -86,6 +86,45 @@ const lotPhotosUpload = multer({
   },
 });
 
+// Profile picture: one JPEG / PNG / WEBP, 2MB max (SVG excluded, it can carry scripts)
+export const MAX_AVATAR_SIZE = 2 * 1024 * 1024;
+
+const avatarUpload = multer({
+  storage,
+  limits: { fileSize: MAX_AVATAR_SIZE, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const isValidMime = LOT_PHOTO_TYPES.includes(file.mimetype.toLowerCase());
+    const isValidExt = LOT_PHOTO_EXTS.test(file.originalname.toLowerCase());
+    if (!isValidMime || !isValidExt) {
+      const err = new Error('Unsupported file format. Only JPG, PNG and WEBP images are allowed.');
+      err.status = 400;
+      return cb(err, false);
+    }
+    cb(null, true);
+  },
+});
+
+/**
+ * Middleware for a single profile picture (multipart field "avatar") with error formatting
+ */
+export const uploadAvatarMiddleware = (req, res, next) => {
+  avatarUpload.single('avatar')(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({
+          success: false,
+          message: `Profile picture must be ${MAX_AVATAR_SIZE / (1024 * 1024)} MB or smaller.`,
+        });
+      }
+      return res.status(err.status || 400).json({
+        success: false,
+        message: err.message || 'File upload error',
+      });
+    }
+    next();
+  });
+};
+
 /**
  * Middleware for lot photo uploads (multipart field "photos") with error formatting
  */
