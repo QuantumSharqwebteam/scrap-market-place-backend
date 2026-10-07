@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
 import Order from '../models/Order.js';
 import Vendor from '../models/Vendor.js';
 import User from '../models/User.js';
@@ -322,6 +323,92 @@ export const getOrderById = async (req, res, next) => {
     res.status(200).json({
       success: true,
       order,
+      manifest,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const SHARE_TOKEN_PURPOSE = 'manifest-share';
+const SHARE_TOKEN_TTL = '30d';
+
+const getShareSecret = () => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error('JWT_SECRET is not configured');
+  return secret;
+};
+
+/** Builds the manifest for an order (lot specs + destination facility). */
+const loadManifestForOrder = async (order) => {
+  const lot = order.bid?.lotId ? await Lot.findOne({ lotId: order.bid.lotId }).lean() : null;
+  const operatorSettings = await OperatorSettings.findOne({ operator: order.operator?._id || order.operator })
+    .select('procurementProfile.facilityName')
+    .lean();
+  return buildOrderManifest({
+    order,
+    lot,
+    destinationFacilityName: operatorSettings?.procurementProfile?.facilityName || '',
+  });
+};
+
+/**
+ * @desc    Create a read-only share link token for an order the caller owns
+ * @route   POST /api/orders/:id/share-link
+ * @access  Private
+ */
+export const createManifestShareLink = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
+    const isVendor = (req.user.role || '').toLowerCase() === 'vendor';
+    const query = isVendor ? { _id: id, vendor: req.vendorId } : { _id: id, operator: req.user._id };
+    const exists = await Order.exists(query);
+    if (!exists) {
+      return res.status(404).json({ message: 'Order not found' });
+    }
+    const token = jwt.sign({ purpose: SHARE_TOKEN_PURPOSE, orderId: id }, getShareSecret(), { expiresIn: SHARE_TOKEN_TTL });
+    res.status(200).json({ success: true, token, expiresIn: SHARE_TOKEN_TTL });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Public read-only manifest for a valid share token (no account needed).
+ *          Returns logistics info only: no prices, bids, emails or contact details.
+ * @route   GET /api/orders/shared/:token
+ * @access  Public (signed, expiring token)
+ */
+export const getSharedManifest = async (req, res, next) => {
+  try {
+    let decoded;
+    try {
+      decoded = jwt.verify(req.params.token, getShareSecret());
+    } catch (err) {
+      if (err.message === 'JWT_SECRET is not configured') throw err;
+      return res.status(404).json({ message: 'This share link is invalid or has expired.' });
+    }
+    if (decoded.purpose !== SHARE_TOKEN_PURPOSE || !mongoose.isValidObjectId(decoded.orderId)) {
+      return res.status(404).json({ message: 'This share link is invalid or has expired.' });
+    }
+
+    const order = await Order.findById(decoded.orderId)
+      .populate('vendor', 'companyName vendorName location hqLocation')
+      .populate('operator', 'fullName')
+      .populate('bid', 'lotId')
+      .lean();
+    if (!order) {
+      return res.status(404).json({ message: 'This share link is invalid or has expired.' });
+    }
+
+    const manifest = await loadManifestForOrder(order);
+    res.set('Cache-Control', 'no-store');
+    res.status(200).json({
+      success: true,
+      order: { orderId: order.orderId, status: order.status },
       manifest,
     });
   } catch (error) {

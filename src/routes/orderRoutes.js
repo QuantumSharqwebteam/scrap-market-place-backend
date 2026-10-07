@@ -4,6 +4,8 @@ import {
   getOrderStats,
   createOrder,
   getOrderById,
+  createManifestShareLink,
+  getSharedManifest,
   updateOrderStatus,
   uploadOrderDocument,
   exportOrdersCSV,
@@ -18,7 +20,10 @@ import { PERMISSIONS } from '../config/permissions.js';
 
 const router = express.Router();
 
-// All order routes require authentication
+// Public read-only manifest, opened with a signed share token (must stay above the auth gate)
+router.get('/shared/:token', getSharedManifest);
+
+// All other order routes require authentication
 router.use(protect, requireModule(MODULES.ORDER_TRACKING));
 
 router.route('/')
@@ -31,6 +36,7 @@ router.get('/export', requirePermission(PERMISSIONS.ORDERS_EXPORT), exportOrders
 router.route('/:id')
   .get(requirePermission(PERMISSIONS.ORDERS_READ), getOrderById);
 
+router.post('/:id/share-link', requirePermission(PERMISSIONS.ORDERS_READ), createManifestShareLink);
 router.patch('/:id/status', requirePermission(PERMISSIONS.ORDERS_UPDATE_STATUS), updateOrderStatus);
 router.post('/:id/upload-doc', requirePermission(PERMISSIONS.ORDERS_UPLOAD_DOC), uploadOrderDocument);
 
