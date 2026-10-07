@@ -33,6 +33,15 @@ if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
   }
 }
 
+// Password reset emails are sent through Gmail; the credentials must be configured
+if (!process.env.EMAIL_USER?.trim() || !process.env.EMAIL_PASS?.trim()) {
+  console.error('\n❌ FATAL: EMAIL_USER and EMAIL_PASS environment variables are not defined in .env');
+  console.error('They are required to email password reset codes (use a Gmail App Password for EMAIL_PASS).\n');
+  if (process.env.NODE_ENV !== 'test') {
+    process.exit(1);
+  }
+}
+
 // In production the browser origin (e.g. the Amplify URL) must be listed in CLIENT_URL
 if (process.env.NODE_ENV === 'production' && getAllowedOrigins().length === 0) {
   console.error('CLIENT_URL is not set: every browser request from your frontend will be blocked by CORS.');

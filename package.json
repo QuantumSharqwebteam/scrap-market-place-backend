@@ -53,6 +53,7 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^8.10.1",
     "multer": "^2.4.0",
+    "nodemailer": "^10.0.15",
     "otplib": "^13.5.0",
     "qrcode": "^1.5.4",
     "socket.io": "^4.8.4"

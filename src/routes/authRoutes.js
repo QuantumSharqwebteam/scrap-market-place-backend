@@ -9,6 +9,9 @@ import {
   verify2FA,
   disable2FA,
   loginVerify2FA,
+  forgotPassword,
+  verifyResetOtp,
+  resetPassword,
 } from '../controllers/authController.js';
 import { protect, authorize } from '../middleware/authMiddleware.js';
 
@@ -19,6 +22,9 @@ router.post('/register', register);
 router.post('/login', login);
 router.post('/google', googleLogin);
 router.post('/2fa/login-verify', loginVerify2FA);
+router.post('/forgot-password', forgotPassword);
+router.post('/verify-otp', verifyResetOtp);
+router.post('/reset-password', resetPassword);
 
 // Protected user routes
 router.get('/me', protect, getMe);

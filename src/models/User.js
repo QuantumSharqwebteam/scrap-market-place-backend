@@ -124,6 +124,11 @@ const userSchema = new mongoose.Schema(
       default: '',
       select: false,
     },
+    // Password reset by emailed 6-digit code. Only a SHA-256 hash of the code is stored.
+    resetPasswordOtp: { type: String, default: null, select: false },
+    resetPasswordOtpExpires: { type: Date, default: null, select: false },
+    resetPasswordOtpSentAt: { type: Date, default: null, select: false },
+    resetPasswordOtpAttempts: { type: Number, default: 0, select: false },
     securityQuestions: [
       {
         question: {

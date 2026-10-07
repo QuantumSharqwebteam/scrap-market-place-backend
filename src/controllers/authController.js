@@ -2,8 +2,10 @@ import jwt from 'jsonwebtoken';
 import { OAuth2Client } from 'google-auth-library';
 import { generateSecret, generateURI, verifySync } from 'otplib';
 import QRCode from 'qrcode';
+import crypto from 'crypto';
 import User from '../models/User.js';
 import { encrypt, decrypt } from '../utils/cryptoUtils.js';
+import { sendOtpEmail, OTP_VALID_MINUTES } from '../utils/sendEmail.js';
 
 /**
  * Generate signed JWT token
@@ -406,6 +408,142 @@ export const changePassword = async (req, res, next) => {
       success: true,
       message: 'Password updated successfully',
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Password reset by emailed one-time code
+// ---------------------------------------------------------------------------
+const OTP_TTL_MS = OTP_VALID_MINUTES * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_SELECT = '+resetPasswordOtp +resetPasswordOtpExpires +resetPasswordOtpSentAt +resetPasswordOtpAttempts';
+const GENERIC_OTP_SENT = 'If an account exists for that email, a verification code has been sent.';
+const INVALID_OTP = 'Invalid or expired verification code';
+
+const hashOtp = (userId, otp) => crypto.createHash('sha256').update(`${userId}:${otp}`).digest('hex');
+
+const clearOtp = (user) => {
+  user.resetPasswordOtp = null;
+  user.resetPasswordOtpExpires = null;
+  user.resetPasswordOtpSentAt = null;
+  user.resetPasswordOtpAttempts = 0;
+};
+
+/**
+ * Look the user up and check the submitted code. A wrong code counts as an attempt;
+ * after OTP_MAX_ATTEMPTS the code is discarded and a new one must be requested.
+ * Returns the user when the code is valid, otherwise null.
+ */
+const checkResetOtp = async (email, otp) => {
+  const cleanEmail = typeof email === 'string' ? email.toLowerCase().trim() : '';
+  if (!cleanEmail || !/^\d{6}$/.test(String(otp || ''))) return null;
+
+  const user = await User.findOne({ email: cleanEmail }).select(OTP_SELECT);
+  if (!user?.resetPasswordOtp || !user.resetPasswordOtpExpires || user.resetPasswordOtpExpires < Date.now()) {
+    return null;
+  }
+
+  const expected = Buffer.from(user.resetPasswordOtp, 'hex');
+  const actual = Buffer.from(hashOtp(user._id, String(otp)), 'hex');
+  if (expected.length === actual.length && crypto.timingSafeEqual(expected, actual)) {
+    return user;
+  }
+
+  user.resetPasswordOtpAttempts = (user.resetPasswordOtpAttempts || 0) + 1;
+  if (user.resetPasswordOtpAttempts >= OTP_MAX_ATTEMPTS) clearOtp(user);
+  await user.save();
+  return null;
+};
+
+/**
+ * @desc    Email a 6-digit password reset code. Always answers the same way so it cannot be used to find out which emails are registered.
+ * @route   POST /api/auth/forgot-password
+ * @access  Public
+ */
+export const forgotPassword = async (req, res, next) => {
+  try {
+    const cleanEmail = typeof req.body.email === 'string' ? req.body.email.toLowerCase().trim() : '';
+    if (!cleanEmail) {
+      return res.status(400).json({ success: false, message: 'Please provide your email address' });
+    }
+
+    const user = await User.findOne({ email: cleanEmail }).select(OTP_SELECT);
+    const onCooldown =
+      user?.resetPasswordOtpSentAt && Date.now() - user.resetPasswordOtpSentAt.getTime() < OTP_RESEND_COOLDOWN_MS;
+
+    if (user && !user.accessRevoked && !onCooldown) {
+      const otp = crypto.randomInt(100000, 1000000).toString();
+      user.resetPasswordOtp = hashOtp(user._id, otp);
+      user.resetPasswordOtpExpires = new Date(Date.now() + OTP_TTL_MS);
+      user.resetPasswordOtpSentAt = new Date();
+      user.resetPasswordOtpAttempts = 0;
+      await user.save();
+
+      try {
+        await sendOtpEmail(user.email, otp);
+      } catch (mailError) {
+        console.error('Password reset email failed:', mailError.message);
+        clearOtp(user);
+        await user.save();
+      }
+    }
+
+    return res.status(200).json({ success: true, message: GENERIC_OTP_SENT });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Check a reset code without consuming it (the final reset step checks it again)
+ * @route   POST /api/auth/verify-otp
+ * @access  Public
+ */
+export const verifyResetOtp = async (req, res, next) => {
+  try {
+    const user = await checkResetOtp(req.body.email, req.body.otp);
+    if (!user) {
+      return res.status(400).json({ success: false, message: INVALID_OTP });
+    }
+    return res.status(200).json({ success: true, message: 'OTP verified' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Set a new password using a valid reset code
+ * @route   POST /api/auth/reset-password
+ * @access  Public
+ */
+export const resetPassword = async (req, res, next) => {
+  try {
+    const { email, otp, newPassword, confirmPassword } = req.body;
+
+    if (!newPassword || newPassword !== confirmPassword) {
+      return res.status(400).json({ success: false, message: 'New password and confirm password do not match' });
+    }
+    if (!validatePasswordStrength(newPassword)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Password must be at least 8 characters long and contain at least one uppercase letter, one number, and one symbol',
+      });
+    }
+
+    const user = await checkResetOtp(email, otp);
+    if (!user) {
+      return res.status(400).json({ success: false, message: INVALID_OTP });
+    }
+
+    user.password = newPassword; // hashed by the model's pre-save hook
+    clearOtp(user);
+    await user.save();
+
+    return res.status(200).json({ success: true, message: 'Password updated successfully' });
   } catch (error) {
     next(error);
   }
