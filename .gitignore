@@ -10,7 +10,6 @@ pnpm-debug.log*
 node_modules/
 
 # Environment variables
-.env
 .env.production
 .env.local
 
