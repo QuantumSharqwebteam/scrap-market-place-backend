@@ -8,6 +8,7 @@ import { encrypt, decrypt } from '../utils/cryptoUtils.js';
 import { sendOtpEmail, OTP_VALID_MINUTES } from '../utils/sendEmail.js';
 import { uploadBufferToS3, deleteObjectFromS3 } from '../services/s3Service.js';
 import { detectImageType } from '../utils/imageType.js';
+import { isValidName, isValidEmail, isValidPlace, NAME_ERROR, EMAIL_ERROR, placeError } from '../utils/validators.js';
 
 /**
  * Generate signed JWT token
@@ -97,13 +98,25 @@ export const register = async (req, res, next) => {
       });
     }
 
-    // Email format validation
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!isValidName(fullName)) {
+      return res.status(400).json({ message: NAME_ERROR });
+    }
+
     const cleanEmail = email.toLowerCase().trim();
-    if (!emailRegex.test(cleanEmail)) {
-      return res.status(400).json({
-        message: 'Please enter a valid email address',
-      });
+    if (!isValidEmail(cleanEmail)) {
+      return res.status(400).json({ message: EMAIL_ERROR });
+    }
+
+    // Optional entity location (sent by the registration wizard)
+    const { city, country, companyName, licenseNumber } = req.body;
+    if (city && !isValidPlace(city)) {
+      return res.status(400).json({ message: placeError('HQ City') });
+    }
+    if (country && !isValidPlace(country)) {
+      return res.status(400).json({ message: placeError('HQ Country') });
+    }
+    if (String(companyName || '').length > 150 || String(licenseNumber || '').length > 60) {
+      return res.status(400).json({ message: 'Company name or license number is too long' });
     }
 
     // Passwords match validation
@@ -144,6 +157,10 @@ export const register = async (req, res, next) => {
       email: cleanEmail,
       password,
       role: cleanRole,
+      city: String(city || '').trim(),
+      country: String(country || '').trim(),
+      companyName: String(companyName || '').trim(),
+      licenseNumber: String(licenseNumber || '').trim(),
     });
 
     const token = generateToken(user._id, user.role);
@@ -731,7 +748,7 @@ export const updateProfile = async (req, res, next) => {
 
     if (fullName !== undefined) {
       const v = String(fullName).trim();
-      if (v.length < 2 || v.length > 100) errors.fullName = 'Full name must be 2 to 100 characters';
+      if (!isValidName(v)) errors.fullName = NAME_ERROR;
       else user.fullName = v;
     }
     if (jobTitle !== undefined) {

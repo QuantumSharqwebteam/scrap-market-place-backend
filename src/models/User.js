@@ -90,6 +90,11 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
     // IANA time zone chosen in Basic Profile (e.g. "Asia/Kolkata"); empty = not set
+    // Entity details captured on registration step 2
+    companyName: { type: String, trim: true, default: '', maxlength: 150 },
+    licenseNumber: { type: String, trim: true, default: '', maxlength: 60 },
+    city: { type: String, trim: true, default: '', maxlength: 60 },
+    country: { type: String, trim: true, default: '', maxlength: 60 },
     timezone: {
       type: String,
       default: '',
@@ -199,6 +204,10 @@ userSchema.methods.toSafeObject = function () {
     phoneNumber: this.phoneNumber || '',
     avatarUrl: this.avatarUrl || '',
     timezone: this.timezone || '',
+    companyName: this.companyName || '',
+    licenseNumber: this.licenseNumber || '',
+    city: this.city || '',
+    country: this.country || '',
     role: this.role,
     vendor: this.vendor,
     twoFactorEnabled: Boolean(this.twoFactorEnabled),

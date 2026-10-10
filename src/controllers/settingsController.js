@@ -5,6 +5,7 @@ import OperatorSettings from '../models/OperatorSettings.js';
 import User from '../models/User.js';
 import ListingOption from '../models/ListingOption.js';
 import Vendor from '../models/Vendor.js';
+import { isValidName, isValidEmail, NAME_ERROR, EMAIL_ERROR } from '../utils/validators.js';
 import { VENDOR_DESIGNATION_ROLE } from '../config/modules.js';
 import { getIO } from '../socket.js';
 import {
@@ -177,7 +178,7 @@ const loadVendorModules = async () => {
 };
 
 const MEMBER_PROFILE_FIELDS =
-  'designationRole moduleAccess modulePermissions employeeId phoneNumber avatarUrl organizationOwner accessRevoked accessRevokedAt';
+  'designationRole moduleAccess modulePermissions employeeId phoneNumber avatarUrl organizationOwner accessRevoked accessRevokedAt createdAt';
 const PERMISSION_LEVELS = ['full', 'view'];
 
 /**
@@ -210,6 +211,14 @@ const loadOrgAccounts = async (operatorId) => {
     `${USER_PUBLIC_FIELDS} ${MEMBER_PROFILE_FIELDS}`
   );
   const rooms = getIO()?.sockets?.adapter?.rooms;
+
+  // The signed-in user stays first, everyone else newest first
+  const me = operatorId.toString();
+  users.sort((a, b) => {
+    if (a._id.toString() === me) return -1;
+    if (b._id.toString() === me) return 1;
+    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+  });
 
   return users.map((u) => ({
     _id: u._id,
@@ -788,7 +797,6 @@ export const updateSecurityQuestions = async (req, res, next) => {
   }
 };
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Generate a unique employee ID (EMP-#####) for a new member
@@ -834,8 +842,8 @@ export const addMember = async (req, res, next) => {
     const errors = {};
 
     const name = typeof fullName === 'string' ? fullName.trim() : '';
-    if (name.length < 2) {
-      errors.fullName = 'Full name must be at least 2 characters';
+    if (!isValidName(name)) {
+      errors.fullName = NAME_ERROR;
     }
 
     if (typeof temporaryPassword !== 'string' || !temporaryPassword) {
@@ -848,8 +856,8 @@ export const addMember = async (req, res, next) => {
     const normalisedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
     if (!normalisedEmail) {
       errors.email = 'Email is required';
-    } else if (!EMAIL_REGEX.test(normalisedEmail)) {
-      errors.email = 'Please provide a valid email address';
+    } else if (!isValidEmail(normalisedEmail)) {
+      errors.email = EMAIL_ERROR;
     }
 
     const phone = typeof phoneNumber === 'string' ? phoneNumber.trim() : '';
